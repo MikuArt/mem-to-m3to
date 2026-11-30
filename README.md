@@ -1,66 +1,67 @@
 # MEM → M3TO Converter (Mass Effect Legendary Edition)
 
-Convertit des mods de textures **.mem** (MassEffectModder) en mods **M3TO** (Texture Override de ME3Tweaks Mod Manager) pour Mass Effect 1, 2 ou 3 Legendary Edition.
+Converts **.mem** texture mods (MassEffectModder) into **M3TO** mods (ME3Tweaks Mod Manager Texture Override) for Mass Effect 1, 2 and 3 Legendary Edition.
 
-## Télécharger
+![Screenshot](docs/capture.png)
 
-Prends le `.zip` de la dernière version dans l'onglet **Releases**, décompresse-le n'importe où et lance `MemToM3TO.exe`. Il n'y a rien d'autre à installer.
+## Download
 
-## Utilisation
+Get the `.zip` of the latest version from the **Releases** tab, extract it anywhere and run `MemToM3TO.exe`. Nothing else to install.
 
-![Capture](docs/capture.png)
+## Usage
 
-L'interface est disponible en français, anglais, allemand, espagnol, italien, polonais et russe. Elle prend la langue de Windows au premier lancement ; le sélecteur en haut à droite permet de la changer, et le choix est mémorisé.
+The interface is available in English, French, German, Spanish, Italian, Polish and Russian. It follows the Windows language on first launch; the selector at the top right changes it, and the choice is remembered.
 
-1. Choisis le jeu (LE1, LE2 ou LE3). Il est présélectionné automatiquement d'après le premier .mem ajouté.
-2. Ajoute un ou plusieurs fichiers `.mem`, ou des archives `.zip` qui en contiennent (bouton ou glisser-déposer). Les `.mem` d'un zip sont extraits dans un dossier temporaire, effacé à la fermeture de l'appli. L'ordre compte : en cas de conflit, le dernier fichier gagne, comme lors d'une installation MEM.
-3. Indique le dossier d'installation de **Mass Effect Legendary Edition** (détecté automatiquement si possible). Le jeu doit être installé : les textures d'origine y sont lues.
-4. Le nom du mod reprend automatiquement celui du premier fichier ajouté (le .zip ou le .mem) ; tu peux le modifier, et ton nom est alors conservé. Choisis le dossier de sortie, puis clique sur **Convertir en M3TO**.
+1. Choose the game (LE1, LE2 or LE3). It is preselected from the first .mem you add.
+2. Add one or more `.mem` files, or `.zip` archives containing them (button or drag and drop). The `.mem` files of a zip are extracted to a temporary folder that is deleted when the app closes. Order matters: when files conflict, the last one wins, like a MEM install.
+3. Set the **Mass Effect Legendary Edition** install folder (detected automatically when possible). The game must be installed: the original textures are read from it.
+4. The mod name is taken from the first file added (the .zip or the .mem); you can change it, and your name is then kept. Choose the output folder, then click **Convert to M3TO**.
 
-## Résultat
+## Output
 
 ```
-<Nom du mod>\
+<Mod name>\
   moddesc.ini                      (cmmver 9.2)
-  DLC_MOD_<Nom>\
+  DLC_MOD_<Name>\
     CookedPCConsole\
-      TextureOverride-<Nom>.m3to   (manifeste JSON)
-      TO_<Nom>_01.pcc ...          (paquets contenant les textures)
-      Mount.dlc / TLK / Coalesced  (fichiers DLC minimaux)
+      TextureOverride-<Name>.m3to  (JSON manifest)
+      TO_<Name>_01.pcc ...         (packages holding the textures)
+      Mount.dlc / TLK / Coalesced  (minimal DLC files)
 ```
 
-Si la case « Créer un .zip » est cochée (par défaut), le mod est aussi compressé en `<Nom du mod>.zip` à côté du dossier. Pour l'installer, glisse ce .zip (ou le dossier) dans **ME3Tweaks Mod Manager 9.2 ou plus récent**. Le Mod Manager compile les textures au moment de l'installation.
+When "Create a .zip" is checked (default), the mod is also packed as `<Mod name>.zip` next to the folder. To install it, drop that .zip (or the folder) into **ME3Tweaks Mod Manager 9.2 or later**. Mod Manager compiles the textures at install time.
 
-## Fonctionnement
+## How it works
 
-- Le .mem identifie chaque texture par son CRC. La table de textures vanilla de MassEffectModder (`mele1/2/3map.bin`) donne les paquets et exports du jeu qui contiennent cette texture.
-- Chaque texture d'origine est copiée dans un paquet `TO_*.pcc` (même chemin complet), puis ses données sont remplacées par celles du .mem.
-- Les textures absentes du jeu vanilla appartiennent à d'autres mods (mods dépendants) : elles sont recherchées dans les mods DLC installés dans le jeu (hors DLC officiels), en calculant le CRC de chaque texture comme MassEffectModder. Les mods visés doivent donc être installés avant la conversion. Celles qui restent introuvables, et les textures vidéo (Bink), sont ignorées et listées dans le journal.
+- A .mem file identifies each texture by its CRC. MassEffectModder's vanilla texture map (`mele1/2/3map.bin`) gives the game packages and exports that contain that texture.
+- Each original texture is copied into a `TO_*.pcc` package under its in-memory path, then its data is replaced with the one from the .mem. The `.m3to` manifest lists those paths.
+- Textures that are not in the vanilla game belong to other mods (dependent mods): they are searched for in the DLC mods installed in the game (official DLC excluded) by computing each texture's CRC the way MassEffectModder does. The target mods must therefore be installed before converting. Textures that still cannot be found, and movie textures (Bink), are skipped and listed in the log.
+- BC7/BC5 textures (DX10 DDS header) and cubemap faces are supported.
 
-## Compiler
+## Building
 
-Il faut le SDK .NET 10. LegendaryExplorerCore est inclus comme sous-module Git :
+Requires the .NET 10 SDK. LegendaryExplorerCore is included as a Git submodule:
 
 ```bash
-git clone --recurse-submodules <url du dépôt>
+git clone --recurse-submodules https://github.com/MikuArt/mem-to-m3to.git
 ```
 
 ```bash
 dotnet publish MemToM3TO -c Release -o App
 ```
 
-Version autonome (sans runtime .NET à installer), celle des Releases :
+Self-contained build (no .NET runtime needed), the one used for releases:
 
 ```bash
 dotnet publish MemToM3TO -c Release --self-contained true -o publish/MemToM3TO
 ```
 
-## Licence
+## License
 
-GPL-3.0 (voir `LICENSE`), comme LegendaryExplorerCore et ME3TweaksCore dont ce projet réutilise du code et des fichiers.
+GPL-3.0 (see `LICENSE`), like LegendaryExplorerCore and ME3TweaksCore, whose code and files this project reuses.
 
-## Crédits
+## Credits
 
-- [LegendaryExplorerCore](https://github.com/ME3Tweaks/LegendaryExplorer) (dans `external/`) pour la lecture et l'écriture des paquets.
-- Tables de textures et format .mem : [MassEffectModder](https://github.com/MassEffectModder/MassEffectModder) (GPL v2, voir `MemToM3TO/Resources/MassEffectModder-COPYING.txt`).
-- Format M3TO et fichiers modèles du Starter Kit : [ME3TweaksCore](https://github.com/ME3Tweaks/ME3TweaksCore).
+- [LegendaryExplorerCore](https://github.com/ME3Tweaks/LegendaryExplorer) (in `external/`) for reading and writing packages.
+- Texture maps and .mem format: [MassEffectModder](https://github.com/MassEffectModder/MassEffectModder) (GPL v2 or later, see `MemToM3TO/Resources/MassEffectModder-COPYING.txt`).
+- M3TO format and Starter Kit template files: [ME3TweaksCore](https://github.com/ME3Tweaks/ME3TweaksCore).
