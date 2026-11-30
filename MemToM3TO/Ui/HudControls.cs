@@ -259,11 +259,6 @@ namespace MemToM3TO.Ui
             using (var line = new LinearGradientBrush(new RectangleF(16, HeaderHeight - 2, Width - 32, 1),
                        Theme.Holo.WithAlpha(120), Theme.Holo.WithAlpha(0), LinearGradientMode.Horizontal))
                 g.FillRectangle(line, 16, HeaderHeight - 2, Width - 32, 1);
-
-            // Small corner ticks
-            using var tick = new Pen(Theme.Holo.WithAlpha(160), 2f);
-            g.DrawLine(tick, rect.Right - 1, rect.Bottom - 40, rect.Right - 1, rect.Bottom - 24);
-            g.DrawLine(tick, rect.X + 1, rect.Y + 24, rect.X + 1, rect.Y + 40);
         }
     }
 

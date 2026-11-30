@@ -1,0 +1,101 @@
+[center][size=6][b][color=#f08028]MEM[/color] ▸ [color=#46beeb]M3TO[/color] Converter[/b][/size]
+[size=3][color=#46beeb]Texture converter for Mass Effect Legendary Edition[/color][/size][/center]
+
+[line]
+
+[size=5][b]What is this?[/b][/size]
+
+A small Windows tool that converts [b].mem texture mods[/b] (the MassEffectModder format) into [b]M3TO texture override mods[/b] for [url=https://me3tweaks.com/modmanager/]ME3Tweaks Mod Manager[/url].
+
+Works with [b]Mass Effect 1, 2 and 3 Legendary Edition[/b].
+
+[size=4][b]Why convert?[/b][/size]
+With ME3Tweaks Mod Manager 9.2, textures can be installed as [b]M3TO[/b] (ME3Tweaks Texture Override). Unlike a .mem install, an M3TO mod:
+[list]
+[*]is a regular content mod: it can be installed, updated or removed at any time
+[*]does not modify the game's package files
+[*]does not have to be installed last, after all other content mods
+[/list]
+Many texture mods are only released as .mem files. This tool lets you turn them into M3TO mods yourself.
+
+[line]
+
+[size=5][b]Features[/b][/size]
+[list]
+[*]Converts one or several [b].mem[/b] files, or [b].zip[/b] / [b].7z[/b] archives containing them, into a ready-to-install M3TO mod
+[*]Choice of the target game (LE1, LE2, LE3), preselected automatically from the .mem file
+[*]Supports BC7 / BC5 textures (DX10 DDS), cubemap faces and non-shared textures (BioH, level files)
+[*][b]Dependent mods[/b]: textures meant for other mods are found by scanning the DLC mods installed in your game
+[*]Optionally packs the result into a [b].7z[/b] you can drop straight into Mod Manager
+[*]Advanced settings: DLC mount priority and TLK string ID (automatic by default)
+[*]Detailed, color-coded log of every converted or skipped texture
+[*]Interface in [b]7 languages[/b]: English, French, German, Spanish, Italian, Polish, Russian (follows your Windows language, can be changed at any time)
+[*]Standalone: no .NET runtime or other software to install
+[/list]
+
+[line]
+
+[size=5][b]Requirements[/b][/size]
+[list]
+[*]Windows 10 or 11 (64-bit)
+[*][b]Mass Effect Legendary Edition installed[/b]: the original textures are read from your game
+[*][url=https://me3tweaks.com/modmanager/]ME3Tweaks Mod Manager[/url] [b]9.2 or later[/b] to install the converted mods
+[*]For texture mods that target other mods: those mods must be installed in the game [b]before[/b] converting
+[/list]
+
+[line]
+
+[size=5][b]How to use[/b][/size]
+[list=1]
+[*]Extract the archive anywhere and run [b]MemToM3TO.exe[/b]
+[*]Choose the game (it is preselected from the first .mem you add)
+[*]Add your [b].mem[/b], [b].zip[/b] or [b].7z[/b] files (button or drag and drop). [i]Order matters: when two files change the same texture, the last one wins, like a MEM install.[/i]
+[*]Check the Mass Effect Legendary Edition folder (detected automatically when possible) and the output folder
+[*]Click [b]Convert to M3TO[/b]
+[*]Drop the generated [b].7z[/b] (or folder) into ME3Tweaks Mod Manager and install it
+[/list]
+
+[line]
+
+[size=5][b]How it works[/b][/size]
+A .mem file identifies each texture by a CRC. The tool uses MassEffectModder's vanilla texture map to find which game packages contain each texture, copies the original texture into [i]TO_*.pcc[/i] packages under the same in-memory path, replaces its data with the one from the .mem, and writes the [i]TextureOverride-*.m3to[/i] manifest. Mod Manager then compiles everything when the mod is installed.
+
+The generated mod is a small DLC mod ([i]DLC_MOD_<name>[/i]) with a moddesc.ini, ready for Mod Manager.
+
+[line]
+
+[size=5][b]Known limitations[/b][/size]
+[list]
+[*]Movie textures (Bink) cannot be converted, M3TO does not support them. They are skipped and listed in the log.
+[*]Textures from mods that are not installed when you convert are skipped (they are listed in the log as "texture from a mod that is not installed").
+[*]This is a new tool: please report any texture that does not show up correctly in game, with the conversion log.
+[/list]
+
+[line]
+
+[size=5][b]FAQ[/b][/size]
+[spoiler]
+[b]Mod Manager says "Could not find textureifp ... in package TO_..."[/b]
+Make sure you are using the latest version of the converter, then convert the mod again.
+
+[b]Some textures are listed as "Skipped (texture from a mod that is not installed)"[/b]
+The .mem contains textures for another mod (for example a mod that adds new outfits). Install that mod first, then convert again.
+
+[b]Can I upload the converted mods?[/b]
+The converted mod contains the textures of the original .mem. Only share it with the permission of the original texture mod author.
+[/spoiler]
+
+[line]
+
+[size=5][b]Source code and license[/b][/size]
+Open source, under the [b]GPL-3.0[/b] license.
+Source code: [url=https://github.com/MikuArt/mem-to-m3to]github.com/MikuArt/mem-to-m3to[/url]
+
+[size=5][b]Credits[/b][/size]
+[list]
+[*][url=https://github.com/ME3Tweaks/LegendaryExplorer]LegendaryExplorerCore[/url] by ME3Tweaks, for reading and writing game packages
+[*][url=https://github.com/MassEffectModder/MassEffectModder]MassEffectModder[/url] by aquadran, for the .mem format and the texture maps
+[*][url=https://github.com/ME3Tweaks/ME3TweaksCore]ME3TweaksCore[/url] by ME3Tweaks, for the M3TO format and the DLC starter kit files
+[*][url=https://www.7-zip.org/]7-Zip[/url] by Igor Pavlov, for .zip / .7z support
+[/list]
+This tool is not affiliated with ME3Tweaks, MassEffectModder, BioWare or Electronic Arts.

@@ -38,6 +38,22 @@ namespace MemToM3TO
         private TextBox txtOutput => outputInput.Box;
         private TextBox txtModName => modNameInput.Box;
         private readonly HudCheckBox chkZip = new() { Checked = true, BackColor = Theme.Panel, Dock = DockStyle.Fill };
+
+        // Advanced settings (hidden by default): empty input = automatic value
+        /// <summary>Margin between the window edges and the cards</summary>
+        private const int Gutter = 12;
+        private const int SettingsCardHeight = 300;
+        private const int AdvancedHeight = 64;
+        private readonly HudButton btnAdvanced = new() { BackColor = Theme.Panel, Dock = DockStyle.Fill, Margin = new Padding(8, 4, 0, 0) };
+        private readonly HudTextBox mountPriorityInput = new();
+        private readonly HudTextBox tlkIdInput = new();
+        private readonly HudCaption lblMountPriority = new("") { BackColor = Theme.Panel };
+        private readonly HudCaption lblTlkId = new("") { BackColor = Theme.Panel };
+        private TableLayoutPanel leftLayout;
+        private TableLayoutPanel settingsLayout;
+        private Control advancedPanel;
+        private bool advancedOpen;
+        private int formHeightAddedForAdvanced;
         private readonly RichTextBox txtLog = new()
         {
             ReadOnly = true,
@@ -83,7 +99,7 @@ namespace MemToM3TO
             BackColor = Theme.Background;
             ForeColor = Theme.Text;
             Font = Theme.Body;
-            Padding = new Padding(12, 0, 12, 10);
+            Padding = Padding.Empty;
             DoubleBuffered = true;
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Theme.Background };
@@ -91,10 +107,10 @@ namespace MemToM3TO
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Background, Margin = Padding.Empty };
+            var left = leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Background, Margin = Padding.Empty };
             left.RowStyles.Add(new RowStyle(SizeType.Absolute, 170));
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, SettingsCardHeight));
             left.Controls.Add(BuildGameCard(), 0, 0);
             left.Controls.Add(BuildFilesCard(), 0, 1);
             left.Controls.Add(BuildSettingsCard(), 0, 2);
@@ -105,8 +121,11 @@ namespace MemToM3TO
             body.Controls.Add(left, 0, 0);
             body.Controls.Add(logCard, 1, 0);
 
-            Controls.Add(body);
-            Controls.Add(BuildFooter());
+            // The header spans the whole width; the rest keeps a margin from the window edges
+            var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Background, Padding = new Padding(Gutter, 0, Gutter, 10) };
+            content.Controls.Add(body);
+            content.Controls.Add(BuildFooter());
+            Controls.Add(content);
             Controls.Add(BuildHeader());
 
             Translate(chkZip, "settings.zip");
@@ -123,6 +142,7 @@ namespace MemToM3TO
             {
                 if (!settingModName)
                     modNameEditedByUser = !string.IsNullOrWhiteSpace(txtModName.Text);
+                UpdateAdvancedHints();
             };
 
             EnableFileDrop(this);
@@ -190,13 +210,14 @@ namespace MemToM3TO
             // Same width for every language, wide enough for the longest label (letters are spread out)
             btnLanguage.Width = L.Languages.Max(l => TextRenderer.MeasureText(Theme.Spaced(LanguageButtonText(l.Code)), btnLanguage.Font).Width) + 40;
             if (header != null)
-                btnLanguage.Location = new Point(header.Width - btnLanguage.Width - 10, 16);
+                btnLanguage.Location = new Point(header.Width - btnLanguage.Width - Gutter - 10, 16);
             foreach (ToolStripMenuItem item in languageMenu.Items)
                 item.Checked = (string)item.Tag == L.Current;
 
             header?.Invalidate();
             lstMem.Invalidate();
             RefreshStatus();
+            UpdateAdvancedHints();
         }
 
         private static string LanguageButtonText(string code) =>
@@ -210,7 +231,7 @@ namespace MemToM3TO
             header.Controls.Add(btnLanguage);
             header.Resize += (_, _) =>
             {
-                btnLanguage.Location = new Point(header.Width - btnLanguage.Width - 10, 16);
+                btnLanguage.Location = new Point(header.Width - btnLanguage.Width - Gutter - 10, 16);
                 header.Invalidate();
             };
             header.Paint += (_, e) =>
@@ -227,22 +248,22 @@ namespace MemToM3TO
                     for (int x = w - 420; x < w + 100; x += 14)
                         g.DrawLine(scan, x, 0, x - 60, header.Height);
 
-                TextRenderer.DrawText(g, "MEM", Theme.HeadingLarge, new Point(4, 16), Theme.Text);
-                var memWidth = TextRenderer.MeasureText(g, "MEM", Theme.HeadingLarge).Width;
+                TextRenderer.DrawText(g, "MEM", Theme.HeadingLarge, new Point(Gutter + 4, 16), Theme.Text);
+                var memWidth = Gutter + TextRenderer.MeasureText(g, "MEM", Theme.HeadingLarge).Width;
                 using (var chevron = new SolidBrush(Theme.Omni))
                     g.FillPolygon(chevron, new[] { new Point(memWidth + 8, 26), new Point(memWidth + 18, 34), new Point(memWidth + 8, 42) });
                 TextRenderer.DrawText(g, "M3TO", Theme.HeadingLarge, new Point(memWidth + 22, 16), Theme.Omni);
-                TextRenderer.DrawText(g, Theme.Spaced(L.T("app.subtitle")), Theme.Heading, new Point(8, 58), Theme.Holo);
+                TextRenderer.DrawText(g, Theme.Spaced(L.T("app.subtitle")), Theme.Heading, new Point(Gutter + 8, 58), Theme.Holo);
 
                 var right = Theme.Spaced("ME3Tweaks Texture Override");
                 var size = TextRenderer.MeasureText(g, right, Theme.HeadingCondensed);
-                TextRenderer.DrawText(g, right, Theme.HeadingCondensed, new Point(w - size.Width - 6, 60), Theme.TextMuted);
+                TextRenderer.DrawText(g, right, Theme.HeadingCondensed, new Point(w - size.Width - Gutter - 6, 60), Theme.TextMuted);
 
                 // Bottom rule: orange segment then fading holo line
                 using (var orange = new SolidBrush(Theme.Omni))
-                    g.FillRectangle(orange, 6, header.Height - 8, 140, 3);
-                using (var line = new LinearGradientBrush(new Rectangle(150, header.Height - 7, Math.Max(1, w - 156), 1), Theme.Holo.WithAlpha(150), Theme.Holo.WithAlpha(0), LinearGradientMode.Horizontal))
-                    g.FillRectangle(line, 150, header.Height - 7, w - 156, 1);
+                    g.FillRectangle(orange, Gutter + 6, header.Height - 8, 140, 3);
+                using (var line = new LinearGradientBrush(new Rectangle(Gutter + 150, header.Height - 7, Math.Max(1, w - 2 * Gutter - 156), 1), Theme.Holo.WithAlpha(150), Theme.Holo.WithAlpha(0), LinearGradientMode.Horizontal))
+                    g.FillRectangle(line, Gutter + 150, header.Height - 7, w - 2 * Gutter - 156, 1);
             };
             return header;
         }
@@ -311,7 +332,7 @@ namespace MemToM3TO
         private Control BuildSettingsCard()
         {
             var card = Card("03", "card.settings");
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, BackColor = Theme.Panel };
+            var layout = settingsLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 8, BackColor = Theme.Panel };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
             for (int i = 0; i < 3; i++)
@@ -320,16 +341,104 @@ namespace MemToM3TO
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             }
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0)); // advanced settings, opened on demand
 
             AddInputRow(layout, 0, "settings.gamePath", gamePathInput, () => BrowseFolder(txtGamePath, L.T("dialog.gameFolder")));
             AddInputRow(layout, 2, "settings.output", outputInput, () => BrowseFolder(txtOutput, L.T("dialog.outputFolder")));
             AddInputRow(layout, 4, "settings.modName", modNameInput, null);
             chkZip.Margin = new Padding(0, 8, 0, 0);
             layout.Controls.Add(chkZip, 0, 6);
-            layout.SetColumnSpan(chkZip, 2);
+            btnAdvanced.Click += (_, _) => ToggleAdvanced();
+            layout.Controls.Add(btnAdvanced, 1, 6);
+
+            advancedPanel = BuildAdvancedPanel();
+            layout.Controls.Add(advancedPanel, 0, 7);
+            layout.SetColumnSpan(advancedPanel, 2);
 
             card.Controls.Add(layout);
             return card;
+        }
+
+        private Control BuildAdvancedPanel()
+        {
+            var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, BackColor = Theme.Panel, Margin = Padding.Empty, Visible = false };
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            foreach (var (caption, input, column) in new[] { (lblMountPriority, mountPriorityInput, 0), (lblTlkId, tlkIdInput, 1) })
+            {
+                input.Dock = DockStyle.Fill;
+                input.Margin = new Padding(column == 0 ? 0 : 6, 0, column == 0 ? 6 : 0, 4);
+                caption.Margin = new Padding(column == 0 ? 0 : 6, 0, 0, 3);
+                // Numbers only
+                input.Box.KeyPress += (_, e) => e.Handled = !char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar);
+                panel.Controls.Add(caption, column, 0);
+                panel.Controls.Add(input, column, 1);
+            }
+            return panel;
+        }
+
+        private void ToggleAdvanced()
+        {
+            advancedOpen = !advancedOpen;
+            advancedPanel.Visible = advancedOpen;
+            settingsLayout.RowStyles[7].Height = advancedOpen ? AdvancedHeight : 0;
+            leftLayout.RowStyles[2].Height = SettingsCardHeight + (advancedOpen ? AdvancedHeight : 0);
+
+            // Make room for the new row instead of squeezing the file list, when the screen allows it
+            if (advancedOpen && WindowState == FormWindowState.Normal)
+            {
+                var available = Screen.FromControl(this).WorkingArea.Bottom - Bottom;
+                formHeightAddedForAdvanced = Math.Clamp(available, 0, AdvancedHeight);
+                Height += formHeightAddedForAdvanced;
+            }
+            else if (!advancedOpen && formHeightAddedForAdvanced > 0)
+            {
+                Height -= formHeightAddedForAdvanced;
+                formHeightAddedForAdvanced = 0;
+            }
+            UpdateAdvancedHints();
+        }
+
+        /// <summary>Button label, captions with the valid range, and the automatic values shown in the empty inputs</summary>
+        private void UpdateAdvancedHints()
+        {
+            btnAdvanced.Text = (advancedOpen ? "▾ " : "▸ ") + L.T("settings.advanced");
+            var (min, max) = DlcGenerator.MountPriorityRange(SelectedGame);
+            lblMountPriority.Text = Theme.Spaced(L.T("settings.mountPriority", min, max));
+            lblTlkId.Text = Theme.Spaced(L.T("settings.tlkId"));
+            var defaults = DlcGenerator.DefaultIds(Converter.SanitizeName(txtModName.Text));
+            mountPriorityInput.Box.PlaceholderText = L.T("settings.auto", defaults.MountPriority);
+            tlkIdInput.Box.PlaceholderText = L.T("settings.auto", defaults.TlkId);
+        }
+
+        /// <summary>Reads the advanced inputs: null means automatic. Shows a message and returns false if a value is invalid.</summary>
+        private bool TryReadAdvanced(out int? mountPriority, out int? tlkId)
+        {
+            mountPriority = tlkId = null;
+            var (min, max) = DlcGenerator.MountPriorityRange(SelectedGame);
+            var mountText = mountPriorityInput.Box.Text.Trim();
+            if (mountText.Length > 0)
+            {
+                if (!int.TryParse(mountText, out var value) || value < min || value > max)
+                {
+                    MessageBox.Show(this, L.T("err.mountPriority", min, max, SelectedGame), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                mountPriority = value;
+            }
+            var tlkText = tlkIdInput.Box.Text.Trim();
+            if (tlkText.Length > 0)
+            {
+                if (!int.TryParse(tlkText, out var value) || value <= 0)
+                {
+                    MessageBox.Show(this, L.T("err.tlkId"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                tlkId = value;
+            }
+            return true;
         }
 
         private void AddInputRow(TableLayoutPanel layout, int row, string captionKey, HudTextBox input, Action browse)
@@ -438,12 +547,12 @@ namespace MemToM3TO
         /// <summary>Folder of the file, or the archive it was extracted from</summary>
         private static string DescribeLocation(string path)
         {
-            var tempRoot = Path.GetFullPath(ZipExtractor.TempRoot) + Path.DirectorySeparatorChar;
+            var tempRoot = Path.GetFullPath(Archives.TempRoot) + Path.DirectorySeparatorChar;
             if (path.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase))
             {
                 var extractFolder = path[tempRoot.Length..].Split(Path.DirectorySeparatorChar)[0];
                 var underscore = extractFolder.LastIndexOf('_');
-                return L.T("files.extractedFrom", $"{(underscore > 0 ? extractFolder[..underscore] : extractFolder)}.zip");
+                return L.T("files.extractedFrom", underscore > 0 ? extractFolder[..underscore] : extractFolder);
             }
             return Path.GetDirectoryName(path);
         }
@@ -480,6 +589,7 @@ namespace MemToM3TO
             tileLE1.Selected = game == MEGame.LE1;
             tileLE2.Selected = game == MEGame.LE2;
             tileLE3.Selected = game == MEGame.LE3;
+            UpdateAdvancedHints();
         }
 
         private MEGame SelectedGame => selectedGame;
@@ -518,11 +628,11 @@ namespace MemToM3TO
                     memFiles.Add(f);
                     firstSource ??= f;
                 }
-                else if (f.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                else if (Archives.IsArchive(f))
                 {
                     try
                     {
-                        var extracted = ZipExtractor.ExtractMemFiles(f);
+                        var extracted = Archives.ExtractMemFiles(f);
                         if (extracted.Count == 0)
                             Log(LogLevel.Warning, L.T("log.zipEmpty", Path.GetFileName(f)));
                         else
@@ -545,7 +655,7 @@ namespace MemToM3TO
                 InspectMemFile(f);
             }
 
-            // Name the mod after the first file added (the .zip or the .mem), unless the user typed a name
+            // Name the mod after the first file added (the archive or the .mem), unless the user typed a name
             if (wasEmpty && firstSource != null && !modNameEditedByUser)
                 SetModNameFromFile(firstSource);
             UpdateFileState();
@@ -657,6 +767,8 @@ namespace MemToM3TO
                 MessageBox.Show(this, L.T("msg.missingFields"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            if (!TryReadAdvanced(out var mountPriority, out var tlkId))
+                return;
 
             var options = new ConversionOptions
             {
@@ -665,7 +777,9 @@ namespace MemToM3TO
                 MemFiles = lstMem.Items.Cast<string>().ToList(),
                 OutputFolder = txtOutput.Text,
                 ModName = txtModName.Text,
-                CreateZip = chkZip.Checked
+                CreateArchive = chkZip.Checked,
+                MountPriority = mountPriority,
+                TlkId = tlkId
             };
 
             var modFolder = Path.Combine(options.OutputFolder, options.ModName.Trim());
@@ -689,8 +803,8 @@ namespace MemToM3TO
                 var result = await Task.Run(() => converter.Run(cts.Token));
                 FlushLog();
                 SetStatus("status.done", Theme.Success);
-                var installHint = result.ZipPath != null
-                    ? L.T("msg.installZip", result.ZipPath)
+                var installHint = result.ArchivePath != null
+                    ? L.T("msg.installZip", result.ArchivePath)
                     : L.T("msg.installFolder");
                 MessageBox.Show(this, L.T("msg.result", result.Converted, result.Skipped, result.ModFolder, installHint),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -723,6 +837,8 @@ namespace MemToM3TO
             foreach (var b in fileButtons)
                 b.Enabled = !value;
             chkZip.Enabled = !value;
+            btnAdvanced.Enabled = !value;
+            mountPriorityInput.Box.ReadOnly = tlkIdInput.Box.ReadOnly = value;
             txtGamePath.ReadOnly = txtOutput.ReadOnly = txtModName.ReadOnly = value;
             if (value)
                 SetStatus("status.running", Theme.Omni);

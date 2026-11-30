@@ -23,17 +23,15 @@ namespace MemToM3TO
         /// </summary>
         /// <param name="modFolder">Root folder of the mod (where moddesc.ini goes)</param>
         /// <param name="dlcSuffix">Suffix of the DLC folder name: DLC_MOD_{dlcSuffix}</param>
-        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description)
+        /// <param name="mountPriority">DLC load order, see <see cref="MountPriorityRange"/></param>
+        /// <param name="tlkId">String ID of the DLC name in the game's TLK files</param>
+        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description, int mountPriority, int tlkId)
         {
             string dlcFolderName = $"DLC_MOD_{dlcSuffix}";
             var contentDirectory = Path.Combine(modFolder, dlcFolderName);
             var cookedDir = Directory.CreateDirectory(Path.Combine(contentDirectory, game.CookedDirName())).FullName;
 
-            // Stable "random" numbers derived from the folder name so re-running gives the same values
-            int seed = StableHash(dlcFolderName);
-            int tlkId = 6_000_000 + (seed % 3_000_000);
-            int mountPriority = 4000 + (seed % 3000);
-            int moduleNumber = 6000 + (seed % 3000);
+            int moduleNumber = 6000 + (StableHash(dlcFolderName) % 3000);
 
             if (game == MEGame.LE1)
             {
@@ -137,6 +135,25 @@ namespace MemToM3TO
             sb.AppendLine($"destdirs = {dlcFolderName}");
             File.WriteAllText(Path.Combine(modFolder, "moddesc.ini"), sb.ToString(), new UTF8Encoding(false));
         }
+
+        /// <summary>
+        /// Automatic values: stable "random" numbers derived from the DLC folder name, so converting again gives the same values
+        /// </summary>
+        public static (int MountPriority, int TlkId) DefaultIds(string dlcSuffix)
+        {
+            int seed = StableHash($"DLC_MOD_{dlcSuffix}");
+            return (4100 + (seed % 3000), 6_000_000 + (seed % 3_000_000));
+        }
+
+        /// <summary>
+        /// Valid mount priorities for a DLC mod, the same limits as ME3Tweaks Mod Manager's starter kit
+        /// </summary>
+        public static (int Min, int Max) MountPriorityRange(MEGame game) => game switch
+        {
+            MEGame.LE1 => (11, 31999),
+            MEGame.LE2 => (2501, 31999),
+            _ => (4001, 31999)
+        };
 
         private static int StableHash(string s)
         {

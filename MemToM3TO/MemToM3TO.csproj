@@ -12,10 +12,13 @@
     <SelfContained>false</SelfContained>
     <AssemblyName>MemToM3TO</AssemblyName>
     <RootNamespace>MemToM3TO</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <!-- Controls are built in code, not with the WinForms designer -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- 7z.Libs: only the x64 library, and its own publish step is broken (MSB4096), see Publish7zLibs below -->
+    <NG7zLibsLimitToPlatform>true</NG7zLibsLimitToPlatform>
+    <NG7zLibsResolvePublish>false</NG7zLibsResolvePublish>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,5 +29,17 @@
   <ItemGroup>
     <ProjectReference Include="..\external\LegendaryExplorer\LegendaryExplorer\LegendaryExplorerCore\LegendaryExplorerCore.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="7z.Libs" Version="26.6.0" />
+    <PackageReference Include="Squid-Box.SevenZipSharp" Version="1.6.2.24" />
+  </ItemGroup>
+
+  <Target Name="Publish7zLibs" AfterTargets="Publish">
+    <ItemGroup>
+      <SevenZipLibFiles Include="$(TargetDir)x64\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SevenZipLibFiles)" DestinationFolder="$(PublishDir)x64" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

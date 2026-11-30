@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using LegendaryExplorerCore.Compression;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
@@ -18,8 +17,12 @@ namespace MemToM3TO
         public List<string> MemFiles = new();
         public string OutputFolder;
         public string ModName;
-        /// <summary>Also pack the finished mod folder into a .zip</summary>
-        public bool CreateZip = true;
+        /// <summary>Also pack the finished mod folder into a .7z</summary>
+        public bool CreateArchive = true;
+        /// <summary>DLC mount priority, null for the automatic value</summary>
+        public int? MountPriority;
+        /// <summary>TLK string ID of the DLC name, null for the automatic value</summary>
+        public int? TlkId;
     }
 
     public class ConversionResult
@@ -27,7 +30,7 @@ namespace MemToM3TO
         public int Converted;
         public int Skipped;
         public string ModFolder;
-        public string ZipPath;
+        public string ArchivePath;
     }
 
     /// <summary>
@@ -170,9 +173,13 @@ namespace MemToM3TO
             var modFolder = Path.Combine(options.OutputFolder, options.ModName.Trim());
             if (Directory.Exists(modFolder))
                 Directory.Delete(modFolder, true);
+            var defaults = DlcGenerator.DefaultIds(dlcSuffix);
+            int mountPriority = options.MountPriority ?? defaults.MountPriority;
+            int tlkId = options.TlkId ?? defaults.TlkId;
             log(LogLevel.Info, L.T("log.creatingMod", $"DLC_MOD_{dlcSuffix}"));
+            log(LogLevel.Detail, "  " + L.T("log.dlcIds", mountPriority, tlkId));
             var cookedDir = DlcGenerator.CreateDlcMod(modFolder, options.Game, dlcSuffix, options.ModName.Trim(),
-                L.T("moddesc.convertedFrom", string.Join(", ", options.MemFiles.Select(Path.GetFileName))));
+                L.T("moddesc.convertedFrom", string.Join(", ", options.MemFiles.Select(Path.GetFileName))), mountPriority, tlkId);
             result.ModFolder = modFolder;
 
             // 4. Port each texture into TO_ packages and replace its data with the .mem texture
@@ -276,26 +283,14 @@ namespace MemToM3TO
             log(LogLevel.Highlight, L.T("log.done", result.Converted, manifest.Textures.Count, result.Skipped));
             log(LogLevel.Highlight, L.T("log.modCreated", modFolder));
 
-            if (options.CreateZip)
+            if (options.CreateArchive)
             {
                 ct.ThrowIfCancellationRequested();
-                result.ZipPath = ZipModFolder(modFolder);
-                log(LogLevel.Highlight, L.T("log.zipCreated", result.ZipPath));
+                log(LogLevel.Info, L.T("log.zipping"));
+                result.ArchivePath = Archives.CreateSevenZip(modFolder);
+                log(LogLevel.Highlight, L.T("log.zipCreated", result.ArchivePath));
             }
             return result;
-        }
-
-        /// <summary>
-        /// Zips the mod folder next to it (the archive contains the folder itself, as Mod Manager expects)
-        /// </summary>
-        private string ZipModFolder(string modFolder)
-        {
-            var zipPath = modFolder.TrimEnd('\\', '/') + ".zip";
-            log(LogLevel.Info, L.T("log.zipping"));
-            if (File.Exists(zipPath))
-                File.Delete(zipPath);
-            ZipFile.CreateFromDirectory(modFolder, zipPath, CompressionLevel.Fastest, includeBaseDirectory: true);
-            return zipPath;
         }
 
         /// <summary>
