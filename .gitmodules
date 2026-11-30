@@ -1,0 +1,4 @@
+[submodule "external/LegendaryExplorer"]
+	path = external/LegendaryExplorer
+	url = https://github.com/ME3Tweaks/LegendaryExplorer.git
+	shallow = true

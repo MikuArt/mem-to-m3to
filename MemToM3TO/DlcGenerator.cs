@@ -1,0 +1,162 @@
+using System.Reflection;
+using System.Text;
+using LegendaryExplorerCore.Coalesced;
+using LegendaryExplorerCore.GameFilesystem;
+using LegendaryExplorerCore.Misc;
+using LegendaryExplorerCore.Packages;
+using LegendaryExplorerCore.TLK;
+using LegendaryExplorerCore.TLK.ME1;
+
+namespace MemToM3TO
+{
+    /// <summary>
+    /// Generates a minimal, mountable DLC mod folder plus its moddesc.ini.
+    /// Based on the ME3Tweaks starter kit (ME3TweaksCore DLCModGenerator).
+    /// </summary>
+    public static class DlcGenerator
+    {
+        private static readonly string[] LE1Languages = { "INT", "ES", "DE", "RA", "FR", "IT", "PLPC", "JA", "GE", "RU", "FE", "IE", "PL" };
+        private static readonly string[] LE2LE3Languages = { "INT", "ESN", "DEU", "RUS", "FRA", "ITA", "POL", "JPN" };
+
+        /// <summary>
+        /// Creates the DLC folder and returns its CookedPCConsole directory
+        /// </summary>
+        /// <param name="modFolder">Root folder of the mod (where moddesc.ini goes)</param>
+        /// <param name="dlcSuffix">Suffix of the DLC folder name: DLC_MOD_{dlcSuffix}</param>
+        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description)
+        {
+            string dlcFolderName = $"DLC_MOD_{dlcSuffix}";
+            var contentDirectory = Path.Combine(modFolder, dlcFolderName);
+            var cookedDir = Directory.CreateDirectory(Path.Combine(contentDirectory, game.CookedDirName())).FullName;
+
+            // Stable "random" numbers derived from the folder name so re-running gives the same values
+            int seed = StableHash(dlcFolderName);
+            int tlkId = 6_000_000 + (seed % 3_000_000);
+            int mountPriority = 4000 + (seed % 3000);
+            int moduleNumber = 6000 + (seed % 3000);
+
+            if (game == MEGame.LE1)
+            {
+                var autoload = new AutoloadIni();
+                autoload.GlobalTalkTables.Add($"{dlcFolderName}_GlobalTlk.GlobalTlk_tlk");
+                autoload.DLCModNameStrRef = tlkId;
+                autoload.ModName = modName;
+                autoload.ModMount = mountPriority;
+                File.WriteAllText(Path.Combine(contentDirectory, "AutoLoad.ini"), autoload.ToString(), new UTF8Encoding(false));
+
+                var blankTlk = ReadResource("LE1_BlankTlkFile.pcc");
+                foreach (var lang in LE1Languages)
+                {
+                    var langExt = lang == "INT" ? "" : $"_{lang}";
+                    var tlkPath = Path.Combine(cookedDir, $"{dlcFolderName}_GlobalTlk{langExt}.pcc");
+                    File.WriteAllBytes(tlkPath, blankTlk);
+
+                    using var tlkFile = MEPackageHandler.OpenMEPackage(tlkPath, forceLoadFromDisk: true);
+                    foreach (var uIndex in new[] { 1, 2 })
+                    {
+                        var export = tlkFile.GetUExport(uIndex);
+                        var tlk = new ME1TalkFile(export);
+                        tlk.StringRefs[0].StringID = tlkId;
+                        tlk.StringRefs[0].Data = modName;
+                        var huff = new HuffmanCompression();
+                        huff.LoadInputData(tlk.StringRefs.ToList());
+                        huff.SerializeTalkfileToExport(export);
+                    }
+                    tlkFile.Save();
+                }
+            }
+            else
+            {
+                var mf = new MountFile
+                {
+                    Game = game,
+                    MountFlags = game == MEGame.LE2 ? new MountFlag(0, true) : new MountFlag(EME3MountFileFlag.LoadsInSingleplayer),
+                    ME2Only_DLCFolderName = dlcFolderName,
+                    ME2Only_DLCHumanName = modName,
+                    MountPriority = (ushort)mountPriority,
+                    TLKID = tlkId
+                };
+                mf.WriteMountFile(Path.Combine(cookedDir, "Mount.dlc"));
+
+                if (game == MEGame.LE3)
+                {
+                    using var memory = new MemoryStream(ReadResource("Default_DLC_MOD_StarterKit.bin"));
+                    var files = CoalescedConverter.DecompileGame3ToMemory(memory);
+                    files["BioEngine.xml"] = files["BioEngine.xml"].Replace("StarterKit", dlcSuffix);
+                    var newMemory = CoalescedConverter.CompileFromMemory(files);
+                    File.WriteAllBytes(Path.Combine(cookedDir, $"Default_{dlcFolderName}.bin"), newMemory.ToArray());
+                }
+                else
+                {
+                    var bioEngineIni = new DuplicatingIni();
+                    bioEngineIni["Core.System"]["!CookPaths"].Value = "CLEAR";
+                    bioEngineIni["Core.System"]["+SeekFreePCPaths"].Value = $@"..\BIOGame\DLC\{dlcFolderName}\CookedPC";
+                    bioEngineIni["Engine.DLCModules"][dlcFolderName].Value = moduleNumber.ToString();
+                    bioEngineIni["DLCInfo"]["Version"].Value = "0";
+                    bioEngineIni["DLCInfo"]["Flags"].Value = "0";
+                    bioEngineIni["DLCInfo"]["Name"].Value = tlkId.ToString();
+                    bioEngineIni.WriteToFile(Path.Combine(cookedDir, "BIOEngine.ini"), new UTF8Encoding(false));
+                }
+
+                var tlkFilePrefix = game == MEGame.LE3 ? dlcFolderName : $"DLC_{moduleNumber}";
+                foreach (var lang in LE2LE3Languages)
+                {
+                    var strs = new List<TLKStringRef>
+                    {
+                        new(tlkId, modName),
+                        new(tlkId + 1, game == MEGame.LE2 ? $"DLC_{moduleNumber}" : dlcFolderName),
+                        new(tlkId + 2, lang),
+                        new(tlkId + 3, "Male"),
+                        new(tlkId + 3, "Female")
+                    };
+                    foreach (var str in strs)
+                        str.Data += '\0';
+                    LegendaryExplorerCore.TLK.ME2ME3.HuffmanCompression.SaveToTlkFile(Path.Combine(cookedDir, $"{tlkFilePrefix}_{lang}.tlk"), strs);
+                }
+            }
+
+            WriteModDesc(modFolder, game, dlcFolderName, modName, description);
+            return cookedDir;
+        }
+
+        private static void WriteModDesc(string modFolder, MEGame game, string dlcFolderName, string modName, string description)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("[ModManager]");
+            sb.AppendLine("cmmver = 9.2");
+            sb.AppendLine();
+            sb.AppendLine("[ModInfo]");
+            sb.AppendLine($"game = {game}");
+            sb.AppendLine($"modname = {modName}");
+            sb.AppendLine("moddev = MEM to M3TO Converter");
+            sb.AppendLine($"moddesc = {description.Replace("\r", "").Replace("\n", "<br>")}");
+            sb.AppendLine("modver = 1.0");
+            sb.AppendLine();
+            sb.AppendLine("[CUSTOMDLC]");
+            sb.AppendLine($"sourcedirs = {dlcFolderName}");
+            sb.AppendLine($"destdirs = {dlcFolderName}");
+            File.WriteAllText(Path.Combine(modFolder, "moddesc.ini"), sb.ToString(), new UTF8Encoding(false));
+        }
+
+        private static int StableHash(string s)
+        {
+            unchecked
+            {
+                int h = 23;
+                foreach (char c in s.ToUpperInvariant())
+                    h = h * 31 + c;
+                return h & 0x7FFFFFFF;
+            }
+        }
+
+        private static byte[] ReadResource(string fileName)
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            var resName = asm.GetManifestResourceNames().First(n => n.EndsWith("." + fileName, StringComparison.OrdinalIgnoreCase));
+            using var stream = asm.GetManifestResourceStream(resName);
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            return ms.ToArray();
+        }
+    }
+}
