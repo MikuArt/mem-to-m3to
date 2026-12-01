@@ -23,6 +23,31 @@ namespace MemToM3TO
         public int? MountPriority;
         /// <summary>TLK string ID of the DLC name, null for the automatic value</summary>
         public int? TlkId;
+        /// <summary>Author of the original mod (moddesc.ini moddev), null to name the converter</summary>
+        public string Author;
+        /// <summary>DLC folder names of the mods that must be installed first (moddesc.ini requireddlc)</summary>
+        public List<string> RequiredDlc = new();
+        /// <summary>Web page of the original mod (moddesc.ini modsite), null for none</summary>
+        public string SourceUrl;
+        /// <summary>Text shown above "Converted from: ..." in Mod Manager, null for none</summary>
+        public string Description;
+        /// <summary>Image shown above the description in Mod Manager, cropped to its 580x47 banner shape; null for none</summary>
+        public string BannerPath;
+        /// <summary>Part of the banner image to keep when cropping, from 0 to 1 on each axis (0.5, 0.5: the center)</summary>
+        public PointF BannerFocus = new(0.5f, 0.5f);
+        /// <summary>Choices offered by Mod Manager at install time, in list order. <see cref="MemFiles"/> is the base, always installed</summary>
+        public List<InstallOption> InstallOptions = new();
+    }
+
+    /// <summary>Files converted separately and installed only if the user picks them in Mod Manager</summary>
+    public class InstallOption
+    {
+        /// <summary>Options sharing a group are mutually exclusive; null for an independent checkbox</summary>
+        public string Group;
+        public string Name;
+        public List<string> MemFiles = new();
+        /// <summary>.png or .jpg shown under the option in Mod Manager, null for none</summary>
+        public string ImagePath;
     }
 
     public class ConversionResult
@@ -38,8 +63,17 @@ namespace MemToM3TO
     /// </summary>
     public class Converter
     {
-        /// <summary>Keep each TO_ package well below the 2 GB package size limit</summary>
-        private const long MaxPackageDataSize = 1_000_000_000;
+        /// <summary>
+        /// Data size at which a new TO_ package is started. The texture override documentation asks for TO_ files of
+        /// 5 to 25 MiB: Mod Manager loads them in memory when it compiles the overrides at install time
+        /// </summary>
+        private const long MaxPackageDataSize = 20 * 1024 * 1024;
+
+        /// <summary>Mip offsets in a TFC are 32-bit signed: start a new TFC well before 2 GiB</summary>
+        private const long MaxTfcSize = 1_500_000_000;
+
+        /// <summary>Mod Manager refuses longer TFC names when it compiles the overrides (BTPTFCEntry.TFC_NAME_MAX_SIZE)</summary>
+        private const int MaxTfcNameLength = 60;
 
         private readonly ConversionOptions options;
         private readonly Action<LogLevel, string> log;
@@ -87,15 +121,110 @@ namespace MemToM3TO
             if (!OodleHelper.EnsureOodleDll(gameRoot, AppDataFolder()))
                 throw new Exception(L.T("err.oodle"));
 
-            // 1. Read the .mem files
             log(LogLevel.Info, L.T("log.loadingMap", gameNumber));
             var map = new TextureMap(gameNumber);
             log(LogLevel.Detail, "  " + L.T("log.knownTextures", map.Count));
 
+            if (options.MemFiles.Count == 0 && options.InstallOptions.Count == 0)
+                throw new Exception(L.T("err.nothingToConvert"));
+
+            var dlcSuffix = SanitizeName(options.ModName);
+            var dlcFolderName = $"DLC_MOD_{dlcSuffix}";
+
+            // Each option goes in its own folder at the mod root; Mod Manager copies the chosen ones into the DLC at install time
+            var optionFolders = options.InstallOptions.Select((o, i) => $"Options/{i + 1:D2}_{SanitizeName(o.Name)}").ToList();
+            var altDlcs = new List<AltDlcEntry>();
+            var defaultedGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < options.InstallOptions.Count; i++)
+            {
+                var option = options.InstallOptions[i];
+                var group = string.IsNullOrWhiteSpace(option.Group) ? null : option.Group.Trim();
+                // Mod Manager needs exactly one option checked by default per group: the first one in the list
+                bool checkedByDefault = group == null || defaultedGroups.Add(group);
+                altDlcs.Add(new AltDlcEntry(optionFolders[i], option.Name.Trim(),
+                    L.T("moddesc.convertedFrom", string.Join(", ", option.MemFiles.Select(Path.GetFileName))), group, checkedByDefault));
+            }
+
+            // Prepare output mod
+            var modFolder = Path.Combine(options.OutputFolder, options.ModName.Trim());
+            if (Directory.Exists(modFolder))
+                Directory.Delete(modFolder, true);
+            for (int i = 0; i < options.InstallOptions.Count; i++)
+            {
+                var imagePath = options.InstallOptions[i].ImagePath;
+                if (string.IsNullOrEmpty(imagePath)) continue;
+                var assetName = $"{i + 1:D2}_{SanitizeName(options.InstallOptions[i].Name)}.jpg";
+                var height = SaveOptionImage(imagePath, Path.Combine(modFolder, "M3Images", assetName));
+                altDlcs[i] = altDlcs[i] with { ImageAssetName = assetName, ImageHeight = height };
+            }
+            string bannerName = null;
+            if (!string.IsNullOrEmpty(options.BannerPath))
+            {
+                bannerName = "banner.png";
+                SaveBanner(options.BannerPath, options.BannerFocus, Path.Combine(modFolder, "M3Images", bannerName));
+            }
+            var defaults = DlcGenerator.DefaultIds(dlcSuffix);
+            int mountPriority = options.MountPriority ?? defaults.MountPriority;
+            int tlkId = options.TlkId ?? defaults.TlkId;
+            log(LogLevel.Info, L.T("log.creatingMod", dlcFolderName));
+            log(LogLevel.Detail, "  " + L.T("log.dlcIds", mountPriority, tlkId));
+            var cookedDir = DlcGenerator.CreateDlcMod(modFolder, options.Game, dlcSuffix, options.ModName.Trim(),
+                ModDescription(), options.Author, options.SourceUrl, bannerName, mountPriority, tlkId, altDlcs, options.RequiredDlc);
+            result.ModFolder = modFolder;
+
+            // Units: the base into the DLC, then each option into its folder. Manifest names sort in this order, and
+            // Mod Manager lets the later manifest win, so options override the base and later options earlier ones
+            var units = new List<(string label, IReadOnlyList<string> files, string outDir, string unitSuffix, string manifestName)>();
+            if (options.MemFiles.Count > 0)
+                units.Add((null, options.MemFiles, cookedDir, dlcSuffix, $"TextureOverride-{dlcSuffix}.m3to"));
+            for (int i = 0; i < options.InstallOptions.Count; i++)
+            {
+                var label = altDlcs[i].Group == null ? altDlcs[i].FriendlyName : $"{altDlcs[i].Group} › {altDlcs[i].FriendlyName}";
+                var outDir = Directory.CreateDirectory(Path.Combine(modFolder, optionFolders[i])).FullName;
+                units.Add((label, options.InstallOptions[i].MemFiles, outDir, $"{dlcSuffix}_O{i + 1:D2}", $"TextureOverride-{dlcSuffix}_{i + 1:D2}.m3to"));
+            }
+
+            int totalEntries = 0;
+            foreach (var unit in units)
+            {
+                if (unit.label != null)
+                    log(LogLevel.Highlight, L.T("log.option", unit.label));
+                var (converted, skipped, entries) = ConvertUnit(unit.files, unit.outDir, unit.unitSuffix, unit.manifestName,
+                    dlcFolderName, gameRoot, gameNumber, map, ct);
+                if (entries == 0)
+                    throw new Exception(unit.label == null ? L.T("err.noneConverted") : L.T("err.optionEmpty", unit.label));
+                result.Converted += converted;
+                result.Skipped += skipped;
+                totalEntries += entries;
+            }
+
+            log(LogLevel.Highlight, L.T("log.done", result.Converted, totalEntries, result.Skipped));
+            log(LogLevel.Highlight, L.T("log.modCreated", modFolder));
+
+            if (options.CreateArchive)
+            {
+                ct.ThrowIfCancellationRequested();
+                log(LogLevel.Info, L.T("log.zipping"));
+                result.ArchivePath = Archives.CreateSevenZip(modFolder);
+                log(LogLevel.Highlight, L.T("log.zipCreated", result.ArchivePath));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Converts one set of .mem files into TO_ packages, a TFC and a manifest in <paramref name="outDir"/>.
+        /// Later files win over earlier ones, like a MEM install
+        /// </summary>
+        /// <param name="unitSuffix">Makes the TO_ and TFC names unique across the base and the options</param>
+        /// <returns>Textures converted, skipped, and manifest entries (0: nothing written)</returns>
+        private (int converted, int skipped, int entries) ConvertUnit(IReadOnlyList<string> memFiles, string outDir, string unitSuffix,
+            string manifestName, string dlcFolderName, string gameRoot, int gameNumber, TextureMap map, CancellationToken ct)
+        {
+            int skipped = 0;
             // Later .mem files win over earlier ones, like a MEM install
             var modsByCrc = new Dictionary<uint, (MemFile mem, MemEntry entry)>();
             var unresolved = new Dictionary<uint, MemEntry>();
-            foreach (var memPath in options.MemFiles)
+            foreach (var memPath in memFiles)
             {
                 ct.ThrowIfCancellationRequested();
                 var mem = new MemFile(memPath);
@@ -111,12 +240,12 @@ namespace MemToM3TO
                     if (entry.IsMovie)
                     {
                         log(LogLevel.Warning, "  " + L.T("log.skipMovie", entry.Name));
-                        result.Skipped++;
+                        skipped++;
                         continue;
                     }
                     if (entry.Tag != MemEntry.FileTextureTag)
                     {
-                        result.Skipped++;
+                        skipped++;
                         continue;
                     }
                     modsByCrc[entry.Crc] = (mem, entry);
@@ -144,13 +273,11 @@ namespace MemToM3TO
                     AddWork(MapPathToGamePath(gameRoot, gameNumber, pkg.PackagePath), pkg.ExportIndex, crc);
             }
 
-            var dlcSuffix = SanitizeName(options.ModName);
-
             // Textures that are not in the vanilla game belong to other mods: look for them in the installed DLC mods
             if (unresolved.Count > 0)
             {
                 log(LogLevel.Info, L.T("log.scanStart", unresolved.Count));
-                var scanned = ModTextureScanner.Scan(options.Game, gameRoot, unresolved.Keys.ToHashSet(), $"DLC_MOD_{dlcSuffix}", log, progress, ct);
+                var scanned = ModTextureScanner.Scan(options.Game, gameRoot, unresolved.Keys.ToHashSet(), dlcFolderName, log, progress, ct);
                 foreach (var (crc, locations) in scanned)
                 {
                     foreach (var (packagePath, exportIndex) in locations)
@@ -162,25 +289,12 @@ namespace MemToM3TO
                 {
                     log(LogLevel.Warning, "  " + L.T("log.skipMissingMod", string.IsNullOrEmpty(entry.Name) ? L.T("common.unnamed") : entry.Name, crc.ToString("X8")));
                     modsByCrc.Remove(crc);
-                    result.Skipped++;
+                    skipped++;
                 }
             }
 
             if (modsByCrc.Count == 0)
-                throw new Exception(L.T("err.nothingToConvert"));
-
-            // 3. Prepare output mod
-            var modFolder = Path.Combine(options.OutputFolder, options.ModName.Trim());
-            if (Directory.Exists(modFolder))
-                Directory.Delete(modFolder, true);
-            var defaults = DlcGenerator.DefaultIds(dlcSuffix);
-            int mountPriority = options.MountPriority ?? defaults.MountPriority;
-            int tlkId = options.TlkId ?? defaults.TlkId;
-            log(LogLevel.Info, L.T("log.creatingMod", $"DLC_MOD_{dlcSuffix}"));
-            log(LogLevel.Detail, "  " + L.T("log.dlcIds", mountPriority, tlkId));
-            var cookedDir = DlcGenerator.CreateDlcMod(modFolder, options.Game, dlcSuffix, options.ModName.Trim(),
-                L.T("moddesc.convertedFrom", string.Join(", ", options.MemFiles.Select(Path.GetFileName))), mountPriority, tlkId);
-            result.ModFolder = modFolder;
+                return (0, skipped, 0);
 
             // 4. Port each texture into TO_ packages and replace its data with the .mem texture
             var manifest = new M3TOManifest { Game = options.Game.ToString() };
@@ -190,6 +304,22 @@ namespace MemToM3TO
             long currentPackageSize = 0;
             IMEPackage toPackage = null;
             string toPackageName = null;
+
+            // Large mips go to the mod's own texture file cache, like game textures; the 6 smallest stay in the package.
+            // The game finds the TFC by name in the installed DLC folder at runtime
+            int tfcNumber = 0;
+            string tfcName = null, tfcPath = null;
+            void StartNewTfc()
+            {
+                tfcNumber++;
+                tfcName = TfcName(unitSuffix, tfcNumber);
+                tfcPath = Path.Combine(outDir, tfcName + ".tfc");
+                // Create it up front: when the TFC does not exist, Texture2D.Replace looks for one of the same name
+                // in the installed game and would append to it
+                using var fs = new FileStream(tfcPath, FileMode.CreateNew, FileAccess.Write);
+                fs.Write(Guid.NewGuid().ToByteArray());
+            }
+            StartNewTfc();
 
             void SaveCurrentPackage()
             {
@@ -237,10 +367,12 @@ namespace MemToM3TO
                         {
                             SaveCurrentPackage();
                             packageNumber++;
-                            toPackageName = $"TO_{dlcSuffix}_{packageNumber:D2}.pcc";
-                            toPackage = MEPackageHandler.CreateAndOpenPackage(Path.Combine(cookedDir, toPackageName), options.Game);
+                            toPackageName = $"TO_{unitSuffix}_{packageNumber:D2}.pcc";
+                            toPackage = MEPackageHandler.CreateAndOpenPackage(Path.Combine(outDir, toPackageName), options.Game);
                             currentPackageSize = 0;
                         }
+                        if (new FileInfo(tfcPath).Length > MaxTfcSize)
+                            StartNewTfc();
 
                         var newExport = PortTexture(sourceExport, toPackage);
                         // The manifest must name the texture exactly as it is in the TO_ package (Mod Manager looks it up there)
@@ -250,11 +382,13 @@ namespace MemToM3TO
                         var image = DdsLoader.Load(dds);
                         var texture = new Texture2D(newExport);
                         var props = newExport.GetProperties();
-                        props.RemoveNamedProperty("TextureFileCacheName");
-                        props.RemoveNamedProperty("TFCFileGuid");
                         var forcedFormat = entry.MarkToConvert ? image.pixelFormat : PixelFormat.Unknown;
-                        var messages = texture.Replace(image, props, isPackageStored: true, forcedNewFormat: forcedFormat,
-                            useSuppliedMips: image.HasCompleteMipChain());
+                        // Keep the game's storage: textures the game streams from a TFC go to ours; textures it keeps
+                        // in the package (NeverStream, e.g. some UI textures) stay there.
+                        // Replace sets TextureFileCacheName and TFCFileGuid (or removes them if every mip ends up in the package)
+                        var packageStored = texture.GetTopMip().IsPackageStored;
+                        var messages = texture.Replace(image, props, forcedTFCName: tfcName, forcedTFCPath: tfcPath,
+                            isPackageStored: packageStored, forcedNewFormat: forcedFormat, useSuppliedMips: image.HasCompleteMipChain());
                         foreach (var m in messages)
                             log(LogLevel.Detail, $"  {ifp} : {m}");
 
@@ -271,26 +405,13 @@ namespace MemToM3TO
             }
             SaveCurrentPackage();
             progress(packages.Count, packages.Count);
+            // Only its GUID: every texture of the last batch ended up package stored
+            if (new FileInfo(tfcPath).Length <= 16)
+                File.Delete(tfcPath);
 
-            if (manifest.Textures.Count == 0)
-                throw new Exception(L.T("err.noneConverted"));
-
-            var manifestPath = Path.Combine(cookedDir, $"TextureOverride-{dlcSuffix}.m3to");
-            File.WriteAllText(manifestPath, JsonConvert.SerializeObject(manifest, Formatting.Indented));
-
-            result.Converted = convertedCrcs.Count;
-            result.Skipped += modsByCrc.Count - convertedCrcs.Count;
-            log(LogLevel.Highlight, L.T("log.done", result.Converted, manifest.Textures.Count, result.Skipped));
-            log(LogLevel.Highlight, L.T("log.modCreated", modFolder));
-
-            if (options.CreateArchive)
-            {
-                ct.ThrowIfCancellationRequested();
-                log(LogLevel.Info, L.T("log.zipping"));
-                result.ArchivePath = Archives.CreateSevenZip(modFolder);
-                log(LogLevel.Highlight, L.T("log.zipCreated", result.ArchivePath));
-            }
-            return result;
+            if (manifest.Textures.Count > 0)
+                File.WriteAllText(Path.Combine(outDir, manifestName), JsonConvert.SerializeObject(manifest, Formatting.Indented));
+            return (convertedCrcs.Count, skipped + modsByCrc.Count - convertedCrcs.Count, manifest.Textures.Count);
         }
 
         /// <summary>
@@ -355,6 +476,67 @@ namespace MemToM3TO
             if (gameRelPath.StartsWith(gamePrefix, StringComparison.OrdinalIgnoreCase))
                 gameRelPath = gameRelPath[gamePrefix.Length..];
             return Path.Combine(gameRoot, gameRelPath);
+        }
+
+        /// <summary>
+        /// Textures_DLC_MOD_{suffix}, then _2, _3... A name too long for Mod Manager is shortened and given a hash
+        /// of the full suffix so it stays unique
+        /// </summary>
+        public static string TfcName(string dlcSuffix, int number)
+        {
+            var end = number > 1 ? $"_{number}" : "";
+            var name = $"Textures_DLC_MOD_{dlcSuffix}{end}";
+            if (name.Length <= MaxTfcNameLength)
+                return name;
+            var hash = $"_{DlcGenerator.StableHash(dlcSuffix):X8}";
+            var prefix = "Textures_DLC_MOD_";
+            return prefix + dlcSuffix[..(MaxTfcNameLength - prefix.Length - hash.Length - end.Length)] + hash + end;
+        }
+
+        /// <summary>Largest width kept for option images: Mod Manager shows them in a narrow panel</summary>
+        private const int MaxOptionImageWidth = 800;
+        /// <summary>Height Mod Manager shows option images at, at most (it accepts 1 to 1039)</summary>
+        private const int MaxOptionImageHeight = 300;
+
+        /// <summary>Saves a downscaled JPEG copy of the image and returns the height Mod Manager should show it at</summary>
+        private static int SaveOptionImage(string sourcePath, string destPath)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+            using var source = ImageLoader.Load(sourcePath);
+            double scale = Math.Min(1.0, (double)MaxOptionImageWidth / source.Width);
+            int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+            using (var resized = new Bitmap(width, height))
+            {
+                using (var g = Graphics.FromImage(resized))
+                {
+                    g.Clear(Color.Black); // JPEG has no transparency
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(source, 0, 0, width, height);
+                }
+                var jpeg = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                using var parameters = new System.Drawing.Imaging.EncoderParameters(1);
+                parameters.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);
+                resized.Save(destPath, jpeg, parameters);
+            }
+            return Math.Min(height, MaxOptionImageHeight);
+        }
+
+        /// <summary>Saves the image as a PNG banner, at twice the size Mod Manager shows, cropped around <paramref name="focus"/></summary>
+        private static void SaveBanner(string sourcePath, PointF focus, string destPath)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+            using var source = ImageLoader.Load(sourcePath);
+            using var banner = ImageLoader.RenderBanner(source, ImageLoader.BannerShape.Width * 2, ImageLoader.BannerShape.Height * 2, focus);
+            banner.Save(destPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        /// <summary>The user's description, then the list of converted files</summary>
+        private string ModDescription()
+        {
+            var allFiles = options.MemFiles.Concat(options.InstallOptions.SelectMany(o => o.MemFiles));
+            var convertedFrom = L.T("moddesc.convertedFrom", string.Join(", ", allFiles.Select(Path.GetFileName)));
+            return string.IsNullOrWhiteSpace(options.Description) ? convertedFrom : options.Description.Trim() + "\n\n" + convertedFrom;
         }
 
         public static string SanitizeName(string name)

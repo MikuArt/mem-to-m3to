@@ -9,10 +9,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>false</SelfContained>
+    <!-- Includes the .NET runtime: nothing to install for users -->
+    <SelfContained>true</SelfContained>
     <AssemblyName>MemToM3TO</AssemblyName>
     <RootNamespace>MemToM3TO</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <!-- Controls are built in code, not with the WinForms designer -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>

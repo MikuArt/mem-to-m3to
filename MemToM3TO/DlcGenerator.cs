@@ -9,6 +9,15 @@ using LegendaryExplorerCore.TLK.ME1;
 
 namespace MemToM3TO
 {
+    /// <summary>A folder at the mod root that Mod Manager adds to the DLC's cooked folder if the user picks it at install time</summary>
+    /// <param name="Group">Options sharing a group are mutually exclusive; null for an independent checkbox</param>
+    /// <param name="ImageAssetName">File in the mod's M3Images folder, null for none</param>
+    public record AltDlcEntry(string Folder, string FriendlyName, string Description, string Group, bool CheckedByDefault)
+    {
+        public string ImageAssetName { get; init; }
+        public int ImageHeight { get; init; }
+    }
+
     /// <summary>
     /// Generates a minimal, mountable DLC mod folder plus its moddesc.ini.
     /// Based on the ME3Tweaks starter kit (ME3TweaksCore DLCModGenerator).
@@ -25,7 +34,11 @@ namespace MemToM3TO
         /// <param name="dlcSuffix">Suffix of the DLC folder name: DLC_MOD_{dlcSuffix}</param>
         /// <param name="mountPriority">DLC load order, see <see cref="MountPriorityRange"/></param>
         /// <param name="tlkId">String ID of the DLC name in the game's TLK files</param>
-        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description, int mountPriority, int tlkId)
+        /// <param name="altDlcs">Install options, empty for none</param>
+        /// <param name="bannerImageName">File in the mod's M3Images folder shown above the description, null for none</param>
+        /// <param name="author">Author of the original mod, null to name the converter</param>
+        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description, string author, string sourceUrl, string bannerImageName,
+            int mountPriority, int tlkId, IReadOnlyList<AltDlcEntry> altDlcs, IReadOnlyList<string> requiredDlc)
         {
             string dlcFolderName = $"DLC_MOD_{dlcSuffix}";
             var contentDirectory = Path.Combine(modFolder, dlcFolderName);
@@ -113,11 +126,12 @@ namespace MemToM3TO
                 }
             }
 
-            WriteModDesc(modFolder, game, dlcFolderName, modName, description);
+            WriteModDesc(modFolder, game, dlcFolderName, modName, description, author, sourceUrl, bannerImageName, altDlcs, requiredDlc);
             return cookedDir;
         }
 
-        private static void WriteModDesc(string modFolder, MEGame game, string dlcFolderName, string modName, string description)
+        private static void WriteModDesc(string modFolder, MEGame game, string dlcFolderName, string modName, string description, string author, string sourceUrl,
+            string bannerImageName, IReadOnlyList<AltDlcEntry> altDlcs, IReadOnlyList<string> requiredDlc)
         {
             var sb = new StringBuilder();
             sb.AppendLine("[ModManager]");
@@ -126,14 +140,66 @@ namespace MemToM3TO
             sb.AppendLine("[ModInfo]");
             sb.AppendLine($"game = {game}");
             sb.AppendLine($"modname = {modName}");
-            sb.AppendLine("moddev = MEM to M3TO Converter");
+            sb.AppendLine(string.IsNullOrWhiteSpace(author)
+                ? "moddev = MEM to M3TO Converter"
+                : $"moddev = {author.Replace("\r", " ").Replace("\n", " ").Trim()}");
             sb.AppendLine($"moddesc = {description.Replace("\r", "").Replace("\n", "<br>")}");
             sb.AppendLine("modver = 1.0");
+            if (!string.IsNullOrWhiteSpace(sourceUrl))
+                sb.AppendLine($"modsite = {sourceUrl.Trim()}");
+            if (bannerImageName != null)
+                sb.AppendLine($"bannerimagename = {bannerImageName}");
+            // Mod Manager refuses to install the mod if one of these DLC folders is missing
+            if (requiredDlc.Count > 0)
+                sb.AppendLine($"requireddlc = {string.Join(";", requiredDlc)}");
             sb.AppendLine();
             sb.AppendLine("[CUSTOMDLC]");
             sb.AppendLine($"sourcedirs = {dlcFolderName}");
             sb.AppendLine($"destdirs = {dlcFolderName}");
+            if (altDlcs.Count > 0)
+            {
+                var cookedDirName = game.CookedDirName();
+                var entries = altDlcs.Select(a =>
+                {
+                    var fields = new List<string>
+                    {
+                        "Condition=COND_MANUAL",
+                        "ModOperation=OP_ADD_FOLDERFILES_TO_CUSTOMDLC",
+                        $"ModAltDLC={a.Folder}",
+                        $"ModDestDLC={dlcFolderName}/{cookedDirName}",
+                        $"FriendlyName=\"{StructText(a.FriendlyName)}\"",
+                        $"Description=\"{StructText(a.Description)}\""
+                    };
+                    if (a.Group != null)
+                        fields.Add($"OptionGroup=\"{StructText(a.Group)}\"");
+                    if (a.CheckedByDefault)
+                        fields.Add("CheckedByDefault=true");
+                    if (a.ImageAssetName != null)
+                    {
+                        fields.Add($"ImageAssetName={a.ImageAssetName}");
+                        fields.Add($"ImageHeight={a.ImageHeight}");
+                    }
+                    return "(" + string.Join(", ", fields) + ")";
+                });
+                sb.AppendLine($"altdlc = ({string.Join(",", entries)})");
+            }
             File.WriteAllText(Path.Combine(modFolder, "moddesc.ini"), sb.ToString(), new UTF8Encoding(false));
+        }
+
+        /// <summary>
+        /// Mod Manager's struct parser counts ( ) and [ ] even inside quotes and has no escape for quotes:
+        /// keep brackets only if they are balanced
+        /// </summary>
+        private static string StructText(string text)
+        {
+            text = text.Replace('(', '[').Replace(')', ']').Replace("\"", "").Replace("\r", "").Replace('\n', ' ');
+            int depth = 0;
+            foreach (var c in text)
+            {
+                depth += c == '[' ? 1 : c == ']' ? -1 : 0;
+                if (depth < 0) break;
+            }
+            return depth == 0 ? text : text.Replace("[", "").Replace("]", "");
         }
 
         /// <summary>
@@ -155,7 +221,7 @@ namespace MemToM3TO
             _ => (4001, 31999)
         };
 
-        private static int StableHash(string s)
+        internal static int StableHash(string s)
         {
             unchecked
             {

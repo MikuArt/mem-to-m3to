@@ -55,7 +55,8 @@ namespace MemToM3TO
 
         /// <summary>
         /// Packs a mod folder into a .7z next to it, the way ME3Tweaks Mod Manager deploys mods: the archive contains
-        /// the folder itself, and moddesc.ini is stored uncompressed (Mod Manager checks this when importing)
+        /// the folder itself, and moddesc.ini and the M3Images files are stored uncompressed (Mod Manager reads them
+        /// without extracting the archive, and ignores a compressed banner)
         /// </summary>
         public static string CreateSevenZip(string folder)
         {
@@ -68,7 +69,8 @@ namespace MemToM3TO
             var root = Path.GetFileName(folder);
             var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
                 .ToDictionary(f => Path.Combine(root, Path.GetRelativePath(folder, f)), f => f);
-            var moddescKey = Path.Combine(root, "moddesc.ini");
+            var imagesPrefix = Path.Combine(root, "M3Images") + Path.DirectorySeparatorChar;
+            bool IsStored(string key) => key == Path.Combine(root, "moddesc.ini") || key.StartsWith(imagesPrefix, StringComparison.OrdinalIgnoreCase);
 
             // Pass 1: folder entries. Mod Manager only sees a folder in a .7z if it has its own entry
             var folders = new[] { root }
@@ -90,16 +92,16 @@ namespace MemToM3TO
                 CompressionMode = CompressionMode.Append
             };
             compressor.CustomParameters.Add("mt", "on");
-            compressor.CompressFileDictionary(files.Where(f => f.Key != moddescKey).ToDictionary(f => f.Key, f => f.Value), archivePath);
+            compressor.CompressFileDictionary(files.Where(f => !IsStored(f.Key)).ToDictionary(f => f.Key, f => f.Value), archivePath);
 
-            // Pass 3: moddesc.ini, stored (no compression)
+            // Pass 3: moddesc.ini and images, stored (no compression)
             var store = new SevenZipCompressor
             {
                 ArchiveFormat = OutArchiveFormat.SevenZip,
                 CompressionLevel = CompressionLevel.None,
                 CompressionMode = CompressionMode.Append
             };
-            store.CompressFileDictionary(new Dictionary<string, string> { [moddescKey] = files[moddescKey] }, archivePath);
+            store.CompressFileDictionary(files.Where(f => IsStored(f.Key)).ToDictionary(f => f.Key, f => f.Value), archivePath);
             return archivePath;
         }
 
