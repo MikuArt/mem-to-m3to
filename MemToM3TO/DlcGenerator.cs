@@ -16,6 +16,8 @@ namespace MemToM3TO
     {
         public string ImageAssetName { get; init; }
         public int ImageHeight { get; init; }
+        /// <summary>DLC folders that must all be installed: Mod Manager then applies the option by itself. Empty for a manual option</summary>
+        public IReadOnlyList<string> ConditionalDlc { get; init; } = Array.Empty<string>();
     }
 
     /// <summary>
@@ -161,18 +163,22 @@ namespace MemToM3TO
                 var cookedDirName = game.CookedDirName();
                 var entries = altDlcs.Select(a =>
                 {
+                    // An option tied to other mods is applied by Mod Manager when they are all installed, and greyed out otherwise
+                    bool automatic = a.ConditionalDlc.Count > 0;
                     var fields = new List<string>
                     {
-                        "Condition=COND_MANUAL",
+                        automatic ? "Condition=COND_ALL_DLC_PRESENT" : "Condition=COND_MANUAL",
                         "ModOperation=OP_ADD_FOLDERFILES_TO_CUSTOMDLC",
                         $"ModAltDLC={a.Folder}",
                         $"ModDestDLC={dlcFolderName}/{cookedDirName}",
                         $"FriendlyName=\"{StructText(a.FriendlyName)}\"",
                         $"Description=\"{StructText(a.Description)}\""
                     };
-                    if (a.Group != null)
+                    if (automatic)
+                        fields.Add($"ConditionalDLC=({string.Join(";", a.ConditionalDlc)})");
+                    else if (a.Group != null)
                         fields.Add($"OptionGroup=\"{StructText(a.Group)}\"");
-                    if (a.CheckedByDefault)
+                    if (a.CheckedByDefault && !automatic)
                         fields.Add("CheckedByDefault=true");
                     if (a.ImageAssetName != null)
                     {

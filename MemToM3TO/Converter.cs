@@ -27,6 +27,8 @@ namespace MemToM3TO
         public string Author;
         /// <summary>DLC folder names of the mods that must be installed first (moddesc.ini requireddlc)</summary>
         public List<string> RequiredDlc = new();
+        /// <summary>Readable names of the DLC folders named in <see cref="RequiredDlc"/> and the options, for the description; a missing one shows the folder</summary>
+        public Dictionary<string, string> DlcNames = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Web page of the original mod (moddesc.ini modsite), null for none</summary>
         public string SourceUrl;
         /// <summary>Text shown above "Converted from: ..." in Mod Manager, null for none</summary>
@@ -48,6 +50,8 @@ namespace MemToM3TO
         public List<string> MemFiles = new();
         /// <summary>.png or .jpg shown under the option in Mod Manager, null for none</summary>
         public string ImagePath;
+        /// <summary>DLC folders that must all be installed; when set, Mod Manager applies the option by itself</summary>
+        public List<string> RequiredDlc = new();
     }
 
     public class ConversionResult
@@ -138,11 +142,16 @@ namespace MemToM3TO
             for (int i = 0; i < options.InstallOptions.Count; i++)
             {
                 var option = options.InstallOptions[i];
-                var group = string.IsNullOrWhiteSpace(option.Group) ? null : option.Group.Trim();
+                bool automatic = option.RequiredDlc.Count > 0;
+                // An automatic option is never in a group: Mod Manager picks it from the installed mods, not from the user's choice
+                var group = automatic || string.IsNullOrWhiteSpace(option.Group) ? null : option.Group.Trim();
                 // Mod Manager needs exactly one option checked by default per group: the first one in the list
                 bool checkedByDefault = group == null || defaultedGroups.Add(group);
                 altDlcs.Add(new AltDlcEntry(optionFolders[i], option.Name.Trim(),
-                    L.T("moddesc.convertedFrom", string.Join(", ", option.MemFiles.Select(Path.GetFileName))), group, checkedByDefault));
+                    L.T("moddesc.convertedFrom", string.Join(", ", option.MemFiles.Select(Path.GetFileName))), group, checkedByDefault)
+                {
+                    ConditionalDlc = option.RequiredDlc
+                });
             }
 
             // Prepare output mod
@@ -531,12 +540,25 @@ namespace MemToM3TO
             banner.Save(destPath, System.Drawing.Imaging.ImageFormat.Png);
         }
 
-        /// <summary>The user's description, then the list of converted files</summary>
+        /// <summary>The user's description, the mods it depends on, then the list of converted files</summary>
         private string ModDescription()
         {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(options.Description))
+                parts.Add(options.Description.Trim());
+            string DlcName(string folder) => options.DlcNames.TryGetValue(folder, out var n) && !string.IsNullOrWhiteSpace(n) ? n : folder;
+            var dependencies = new List<string>();
+            if (options.RequiredDlc.Count > 0)
+                dependencies.Add(L.T("moddesc.required", string.Join(", ", options.RequiredDlc.Select(DlcName))));
+            var patches = options.InstallOptions.Where(o => o.RequiredDlc.Count > 0)
+                .Select(o => $"{string.Join(" + ", o.RequiredDlc.Select(DlcName))} (→ {o.Name.Trim()})").ToList();
+            if (patches.Count > 0)
+                dependencies.Add(L.T("moddesc.autoPatches", string.Join(", ", patches)));
+            if (dependencies.Count > 0)
+                parts.Add(string.Join("\n", dependencies));
             var allFiles = options.MemFiles.Concat(options.InstallOptions.SelectMany(o => o.MemFiles));
-            var convertedFrom = L.T("moddesc.convertedFrom", string.Join(", ", allFiles.Select(Path.GetFileName)));
-            return string.IsNullOrWhiteSpace(options.Description) ? convertedFrom : options.Description.Trim() + "\n\n" + convertedFrom;
+            parts.Add(L.T("moddesc.convertedFrom", string.Join(", ", allFiles.Select(Path.GetFileName))));
+            return string.Join("\n\n", parts);
         }
 
         public static string SanitizeName(string name)

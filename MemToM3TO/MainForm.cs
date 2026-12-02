@@ -44,7 +44,7 @@ namespace MemToM3TO
         private const int Gutter = 12;
         private const int SettingsCardHeight = 300;
         // Mod info card (mount priority, TLK ID, web page, description), above the log: empty input = automatic value
-        private const int ModInfoCardHeight = 74 + 64 + 64 + 64 + 26 + 80 + 64 + BannerRowHeight + 26;
+        private const int ModInfoCardHeight = 74 + 64 + 64 + 64 + 26 + 80 + BannerRowHeight + 26;
         private const int BannerRowHeight = 56;
         private readonly HudTextBox mountPriorityInput = new();
         private readonly HudTextBox tlkIdInput = new();
@@ -105,16 +105,10 @@ namespace MemToM3TO
         private readonly HudCaption lblBanner = new("") { BackColor = Theme.Panel };
         private readonly HudButton btnBannerClear = new() { Dock = DockStyle.Fill, Style = HudButtonStyle.Danger, BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, 4), Text = "✕" };
         private CancellationTokenSource bannerCts;
-        // Mods required by the converted mod, as DLC folder names (moddesc.ini requireddlc)
-        private readonly List<string> requiredDlc = new();
-        private readonly Dictionary<string, string> requiredDlcNames = new(StringComparer.OrdinalIgnoreCase);
-        private readonly HudCaption lblDeps = new("") { BackColor = Theme.Panel };
-        private readonly Label lblDepsList = new()
-        {
-            Dock = DockStyle.Fill, AutoEllipsis = true, Font = Theme.Body, BackColor = Theme.Input, ForeColor = Theme.Text,
-            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 4, 0), Margin = new Padding(0, 0, 0, 4)
-        };
-        private readonly HudButton btnDeps = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(6, 0, 0, 4) };
+        /// <summary>Mods each file needs, as DLC folder names: an automatic option on option files, a requirement of the whole mod on base files</summary>
+        private readonly Dictionary<string, List<string>> fileDeps = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Readable name of each DLC folder picked as a dependency</summary>
+        private readonly Dictionary<string, string> dlcNames = new(StringComparer.OrdinalIgnoreCase);
         private readonly HudButton btnNexus = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(6, 0, 0, 4), Enabled = false };
         private readonly System.Windows.Forms.Timer nexusDelay = new() { Interval = 700 };
         private CancellationTokenSource nexusCts;
@@ -408,10 +402,10 @@ namespace MemToM3TO
         private Control BuildModInfoCard()
         {
             var card = Card("04", "card.modInfo");
-            var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 12, BackColor = Theme.Panel };
+            var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 10, BackColor = Theme.Panel };
             panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            foreach (var height in new[] { 26, 38, 26, 38, 26, 38, 26, 80, 26, 38, 26, BannerRowHeight })
+            foreach (var height in new[] { 26, 38, 26, 38, 26, 38, 26, 80, 26, BannerRowHeight })
                 panel.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             foreach (var (caption, input, column) in new[] { (lblMountPriority, mountPriorityInput, 0), (lblTlkId, tlkIdInput, 1) })
             {
@@ -466,29 +460,14 @@ namespace MemToM3TO
             };
             // Banner: click to browse, drop or paste an image; filled from the Nexus main image
             lblBanner.Margin = new Padding(0, 0, 0, 3);
-            // Dependencies: names of the required mods, edited in their own window
-            lblDeps.Margin = new Padding(0, 0, 0, 3);
-            panel.Controls.Add(lblDeps, 0, 8);
-            panel.SetColumnSpan(lblDeps, 2);
-            var depsRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel, Margin = Padding.Empty };
-            depsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            depsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
-            depsRow.Controls.Add(lblDepsList, 0, 0);
-            depsRow.Controls.Add(btnDeps, 1, 0);
-            panel.Controls.Add(depsRow, 0, 9);
-            panel.SetColumnSpan(depsRow, 2);
-            btnDeps.Click += (_, _) => EditDependencies();
-            lblDepsList.Click += (_, _) => EditDependencies();
-            lblDepsList.Cursor = Cursors.Hand;
-
-            panel.Controls.Add(lblBanner, 0, 10);
+            panel.Controls.Add(lblBanner, 0, 8);
             panel.SetColumnSpan(lblBanner, 2);
             var bannerRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel, Margin = Padding.Empty };
             bannerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bannerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
             bannerRow.Controls.Add(bannerPreview, 0, 0);
             bannerRow.Controls.Add(btnBannerClear, 1, 0);
-            panel.Controls.Add(bannerRow, 0, 11);
+            panel.Controls.Add(bannerRow, 0, 9);
             panel.SetColumnSpan(bannerRow, 2);
             bannerPreview.Paint += PaintBannerHint;
             // Drag to choose the part of the image kept; a click without dragging picks another image
@@ -552,27 +531,6 @@ namespace MemToM3TO
             {
                 Log(LogLevel.Warning, L.T("option.badImage", ex.Message));
             }
-        }
-
-        /// <summary>Opens the dependency window for the selected game</summary>
-        private void EditDependencies()
-        {
-            if (busy) return;
-            using var dialog = new DependencyDialog(SelectedGame, requiredDlc, requiredDlcNames, sourceUrlInput.Box.Text);
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            requiredDlc.Clear();
-            requiredDlc.AddRange(dialog.Folders);
-            requiredDlcNames.Clear();
-            foreach (var (folder, name) in dialog.Names)
-                requiredDlcNames[folder] = name;
-            UpdateDependencyList();
-        }
-
-        private void UpdateDependencyList()
-        {
-            lblDepsList.ForeColor = requiredDlc.Count == 0 ? Theme.TextMuted : Theme.Text;
-            lblDepsList.Text = requiredDlc.Count == 0 ? L.T("deps.none")
-                : string.Join(", ", requiredDlc.Select(f => requiredDlcNames.TryGetValue(f, out var n) ? n : f));
         }
 
         /// <summary>Loads the banner image; the crop starts at the center</summary>
@@ -660,9 +618,6 @@ namespace MemToM3TO
             lblAuthor.Text = Theme.Spaced(L.T("settings.author"));
             authorInput.Box.PlaceholderText = L.T("settings.authorHint");
             lblBanner.Text = Theme.Spaced(L.T("settings.banner"));
-            lblDeps.Text = Theme.Spaced(L.T("settings.deps"));
-            btnDeps.Text = L.T("deps.edit");
-            UpdateDependencyList();
             bannerPreview.Invalidate();
             descriptionInput.Box.PlaceholderText = L.T("settings.descriptionHint");
             var defaults = DlcGenerator.DefaultIds(Converter.SanitizeName(txtModName.Text));
@@ -799,7 +754,11 @@ namespace MemToM3TO
 
             var textX = e.Bounds.X + 48;
             var countText = textureCounts.TryGetValue(path, out var count) ? L.T("files.textures", count) : "";
-            var optionText = fileOptions.TryGetValue(path, out var option) ? OptionLabel(option) : "";
+            var optionText = string.Join("  ·  ", new[]
+            {
+                fileOptions.TryGetValue(path, out var option) ? OptionLabel(option) : null,
+                fileDeps.TryGetValue(path, out var deps) ? "⛓ " + string.Join(", ", deps.Select(DlcName)) : null
+            }.Where(t => t != null));
             var countWidth = Math.Min(e.Bounds.Width / 3, Math.Max(TextRenderer.MeasureText(countText, Theme.BodySmall).Width,
                 TextRenderer.MeasureText(optionText, Theme.BodySmall).Width) + 12);
             TextRenderer.DrawText(g, Path.GetFileName(path), Theme.Body, new Rectangle(textX, e.Bounds.Y + 3, e.Bounds.Width - textX - countWidth, 20),
@@ -817,6 +776,8 @@ namespace MemToM3TO
                     Theme.Omni, TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
+
+        private string DlcName(string folder) => dlcNames.GetValueOrDefault(folder) ?? folder;
 
         private static string OptionLabel((string Group, string Name) option) => option.Group == null ? option.Name : $"{option.Group} › {option.Name}";
 
@@ -978,6 +939,7 @@ namespace MemToM3TO
             {
                 lstMem.Items.Remove(item);
                 fileOptions.Remove(item);
+                fileDeps.Remove(item);
             }
             UpdateFileState();
         }
@@ -993,8 +955,11 @@ namespace MemToM3TO
             }
             (string Group, string Name)? current = fileOptions.TryGetValue(selected[0], out var o) ? o : null;
             var currentImage = current is { } c ? optionImages.GetValueOrDefault(OptionKey(c.Group, c.Name)) : null;
-            using var dialog = new OptionDialog(fileOptions.Values.ToList(), current, currentImage, sourceUrlInput.Box.Text);
+            using var dialog = new OptionDialog(fileOptions.Values.ToList(), current, currentImage, sourceUrlInput.Box.Text,
+                SelectedGame, fileDeps.GetValueOrDefault(selected[0]) ?? new List<string>(), dlcNames);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            foreach (var (folder, dlcName) in dialog.DlcNames)
+                dlcNames[folder] = dlcName;
 
             // Reuse the spelling already in the list, so "mod a" joins "Mod A"
             var group = dialog.Group == null ? null
@@ -1006,6 +971,8 @@ namespace MemToM3TO
             {
                 if (name == null) fileOptions.Remove(file);
                 else fileOptions[file] = (group, name);
+                if (dialog.RequiredDlc.Count == 0) fileDeps.Remove(file);
+                else fileDeps[file] = dialog.RequiredDlc.ToList();
             }
             if (name != null)
             {
@@ -1065,16 +1032,27 @@ namespace MemToM3TO
             }
         }
 
-        /// <summary>Unlabelled files form the base; labelled ones are grouped into options, ordered by their first file in the list</summary>
-        private (List<string> baseFiles, List<InstallOption> options) SplitInstallOptions()
+        /// <summary>
+        /// Unlabelled files form the base; labelled ones are grouped into options, ordered by their first file in the list.
+        /// The mods needed by base files are required by the whole mod; those of option files make the option automatic.
+        /// </summary>
+        private (List<string> baseFiles, List<InstallOption> options, List<string> requiredDlc) SplitInstallOptions()
         {
             var baseFiles = new List<string>();
             var options = new List<InstallOption>();
+            var requiredDlc = new List<string>();
+            void AddDeps(List<string> target, string file)
+            {
+                foreach (var folder in fileDeps.GetValueOrDefault(file) ?? new List<string>())
+                    if (!target.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                        target.Add(folder);
+            }
             foreach (string file in lstMem.Items)
             {
                 if (!fileOptions.TryGetValue(file, out var label))
                 {
                     baseFiles.Add(file);
+                    AddDeps(requiredDlc, file);
                     continue;
                 }
                 var option = options.FirstOrDefault(x => string.Equals(x.Group, label.Group, StringComparison.OrdinalIgnoreCase)
@@ -1086,8 +1064,9 @@ namespace MemToM3TO
                         ImagePath = optionImages.GetValueOrDefault(OptionKey(label.Group, label.Name))
                     });
                 option.MemFiles.Add(file);
+                AddDeps(option.RequiredDlc, file);
             }
-            return (baseFiles, options);
+            return (baseFiles, options, requiredDlc);
         }
 
         private void MoveSelected(int delta)
@@ -1157,7 +1136,7 @@ namespace MemToM3TO
             if (!TryReadModInfo(out var mountPriority, out var tlkId))
                 return;
 
-            var (baseFiles, installOptions) = SplitInstallOptions();
+            var (baseFiles, installOptions, requiredDlc) = SplitInstallOptions();
             var options = new ConversionOptions
             {
                 Game = SelectedGame,
@@ -1174,7 +1153,8 @@ namespace MemToM3TO
                 Description = descriptionInput.Box.Text,
                 BannerPath = bannerPath,
                 BannerFocus = bannerFocus,
-                RequiredDlc = requiredDlc.ToList()
+                RequiredDlc = requiredDlc,
+                DlcNames = new Dictionary<string, string>(dlcNames, StringComparer.OrdinalIgnoreCase)
             };
 
             var modFolder = Path.Combine(options.OutputFolder, options.ModName.Trim());
@@ -1233,7 +1213,6 @@ namespace MemToM3TO
                 b.Enabled = !value;
             chkZip.Enabled = !value;
             btnNexus.Enabled = !value && Nexus.ParseModUrl(sourceUrlInput.Box.Text) != null;
-            btnDeps.Enabled = !value;
             btnBannerClear.Enabled = !value && bannerPath != null;
             mountPriorityInput.Box.ReadOnly = tlkIdInput.Box.ReadOnly = sourceUrlInput.Box.ReadOnly = authorInput.Box.ReadOnly = descriptionInput.Box.ReadOnly = value;
             txtGamePath.ReadOnly = txtOutput.ReadOnly = txtModName.ReadOnly = value;
