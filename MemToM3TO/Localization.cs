@@ -65,6 +65,11 @@ namespace MemToM3TO
         {
             ["fr"] = new()
             {
+                ["update.tooltip"] = "Rechercher une nouvelle version",
+                ["update.title"] = "Mise à jour",
+                ["update.available"] = "Une nouvelle version est disponible : {0} (installée : {1}).\n\nOuvrir la page de téléchargement ?",
+                ["update.latest"] = "Tu as déjà la dernière version ({0}).",
+                ["update.failed"] = "Impossible de vérifier les mises à jour : {0}",
                 ["option.required"] = "Mods requis (patch appliqué automatiquement s'ils sont installés)",
                 ["deps.edit"] = "Modifier…",
                 ["deps.none"] = "Aucune",
@@ -208,6 +213,11 @@ namespace MemToM3TO
             },
             ["en"] = new()
             {
+                ["update.tooltip"] = "Check for a new version",
+                ["update.title"] = "Update",
+                ["update.available"] = "A new version is available: {0} (installed: {1}).\n\nOpen the download page?",
+                ["update.latest"] = "You already have the latest version ({0}).",
+                ["update.failed"] = "Could not check for updates: {0}",
                 ["option.required"] = "Required mods (patch applied automatically when installed)",
                 ["deps.edit"] = "Edit…",
                 ["deps.none"] = "None",
@@ -351,6 +361,11 @@ namespace MemToM3TO
             },
             ["de"] = new()
             {
+                ["update.tooltip"] = "Nach einer neuen Version suchen",
+                ["update.title"] = "Update",
+                ["update.available"] = "Eine neue Version ist verfügbar: {0} (installiert: {1}).\n\nDownload-Seite öffnen?",
+                ["update.latest"] = "Du hast bereits die neueste Version ({0}).",
+                ["update.failed"] = "Updates konnten nicht geprüft werden: {0}",
                 ["option.required"] = "Benötigte Mods (Patch wird automatisch angewendet, wenn installiert)",
                 ["deps.edit"] = "Bearbeiten…",
                 ["deps.none"] = "Keine",
@@ -494,6 +509,11 @@ namespace MemToM3TO
             },
             ["es"] = new()
             {
+                ["update.tooltip"] = "Buscar una nueva versión",
+                ["update.title"] = "Actualización",
+                ["update.available"] = "Hay una nueva versión disponible: {0} (instalada: {1}).\n\n¿Abrir la página de descarga?",
+                ["update.latest"] = "Ya tienes la última versión ({0}).",
+                ["update.failed"] = "No se pudo comprobar si hay actualizaciones: {0}",
                 ["option.required"] = "Mods necesarios (parche aplicado automáticamente si están instalados)",
                 ["deps.edit"] = "Editar…",
                 ["deps.none"] = "Ninguna",
@@ -637,6 +657,11 @@ namespace MemToM3TO
             },
             ["it"] = new()
             {
+                ["update.tooltip"] = "Cerca una nuova versione",
+                ["update.title"] = "Aggiornamento",
+                ["update.available"] = "È disponibile una nuova versione: {0} (installata: {1}).\n\nAprire la pagina di download?",
+                ["update.latest"] = "Hai già l'ultima versione ({0}).",
+                ["update.failed"] = "Impossibile verificare gli aggiornamenti: {0}",
                 ["option.required"] = "Mod richieste (patch applicata automaticamente se installate)",
                 ["deps.edit"] = "Modifica…",
                 ["deps.none"] = "Nessuna",
@@ -780,6 +805,11 @@ namespace MemToM3TO
             },
             ["pl"] = new()
             {
+                ["update.tooltip"] = "Sprawdź nową wersję",
+                ["update.title"] = "Aktualizacja",
+                ["update.available"] = "Dostępna jest nowa wersja: {0} (zainstalowana: {1}).\n\nOtworzyć stronę pobierania?",
+                ["update.latest"] = "Masz już najnowszą wersję ({0}).",
+                ["update.failed"] = "Nie udało się sprawdzić aktualizacji: {0}",
                 ["option.required"] = "Wymagane mody (łatka stosowana automatycznie, jeśli są zainstalowane)",
                 ["deps.edit"] = "Edytuj…",
                 ["deps.none"] = "Brak",
@@ -923,6 +953,11 @@ namespace MemToM3TO
             },
             ["ru"] = new()
             {
+                ["update.tooltip"] = "Проверить новую версию",
+                ["update.title"] = "Обновление",
+                ["update.available"] = "Доступна новая версия: {0} (установлена: {1}).\n\nОткрыть страницу загрузки?",
+                ["update.latest"] = "У вас уже последняя версия ({0}).",
+                ["update.failed"] = "Не удалось проверить обновления: {0}",
                 ["option.required"] = "Требуемые моды (патч применяется автоматически, если они установлены)",
                 ["deps.edit"] = "Изменить…",
                 ["deps.none"] = "Нет",

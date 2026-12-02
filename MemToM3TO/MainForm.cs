@@ -15,7 +15,7 @@ namespace MemToM3TO
         private readonly ListBox lstMem = new()
         {
             DrawMode = DrawMode.OwnerDrawFixed,
-            ItemHeight = 40,
+            ItemHeight = 44,
             BorderStyle = BorderStyle.None,
             BackColor = Theme.Input,
             ForeColor = Theme.Text,
@@ -42,7 +42,8 @@ namespace MemToM3TO
 
         /// <summary>Margin between the window edges and the cards</summary>
         private const int Gutter = 12;
-        private const int SettingsCardHeight = 300;
+        private const int SettingsCardHeight = 172;
+        private const int SettingsPopupWidth = 480;
         // Mod info card (mount priority, TLK ID, web page, description), above the log: empty input = automatic value
         private const int ModInfoCardHeight = 74 + 64 + 64 + 64 + 26 + 80 + BannerRowHeight + 26;
         private const int BannerRowHeight = 56;
@@ -73,7 +74,13 @@ namespace MemToM3TO
         private readonly HudButton btnCancel = new() { Style = HudButtonStyle.Danger, Dock = DockStyle.Fill, Enabled = false, BackColor = Theme.Background };
         /// <summary>Version of the app, as set in the project file</summary>
         private static readonly string AppVersion = "v" + (typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "?");
-        private readonly HudButton btnLanguage = new() { Width = 170, Height = 30, BackColor = Theme.Background, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        private readonly HudButton btnLanguage = new() { Chamfered = true, Width = 170, Height = 32, BackColor = Color.Transparent, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        /// <summary>Gear button of the header: opens the game folder and output folder settings</summary>
+        private readonly HudButton btnSettings = new() { Chamfered = true, Glyph = true, Width = 42, Height = 32, Text = "⚙", Font = new Font("Segoe UI Symbol", 13f), BackColor = Color.Transparent, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        /// <summary>Header button left of the gear: asks GitHub whether a newer release exists</summary>
+        private readonly HudButton btnUpdate = new() { Chamfered = true, Glyph = true, Width = 42, Height = 32, Text = "\U0001F504", Font = new Font("Segoe UI Symbol", 12f), BackColor = Color.Transparent, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        private readonly ToolStripDropDown settingsPopup = new() { Padding = Padding.Empty, BackColor = Theme.Panel, Renderer = new HudMenuRenderer() };
+        private readonly ToolTip settingsTip = new();
         private readonly ContextMenuStrip languageMenu = new() { Renderer = new HudMenuRenderer(), BackColor = Theme.Panel, ForeColor = Theme.Text, ShowImageMargin = false, ShowCheckMargin = true, Font = Theme.Body };
         private readonly List<HudButton> fileButtons = new();
 
@@ -145,6 +152,7 @@ namespace MemToM3TO
             left.Controls.Add(BuildGameCard(), 0, 0);
             left.Controls.Add(BuildFilesCard(), 0, 1);
             left.Controls.Add(BuildSettingsCard(), 0, 2);
+            BuildSettingsPopup();
 
             var logCard = Card("05", "card.log");
             logCard.Controls.Add(Framed(txtLog));
@@ -200,8 +208,6 @@ namespace MemToM3TO
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            Theme.UseDarkScrollBars(lstMem);
-            Theme.UseDarkScrollBars(txtLog);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -229,7 +235,24 @@ namespace MemToM3TO
                 item.Click += (_, _) => L.Set(code);
                 languageMenu.Items.Add(item);
             }
-            btnLanguage.Click += (_, _) => languageMenu.Show(btnLanguage, new Point(0, btnLanguage.Height + 2));
+            ToggleWith(btnLanguage, languageMenu, () => languageMenu.Show(btnLanguage, new Point(0, btnLanguage.Height + 2)));
+        }
+
+        /// <summary>Makes <paramref name="button"/> open the drop-down, and close it on a second click</summary>
+        private static void ToggleWith(HudButton button, ToolStripDropDown dropDown, Action show)
+        {
+            // A click on the button would first close the drop-down, then the click would reopen it:
+            // keep it open here so that the click itself closes it
+            dropDown.Closing += (_, e) =>
+            {
+                if (e.CloseReason == ToolStripDropDownCloseReason.AppClicked && button.ClientRectangle.Contains(button.PointToClient(Cursor.Position)))
+                    e.Cancel = true;
+            };
+            button.Click += (_, _) =>
+            {
+                if (dropDown.Visible) dropDown.Close();
+                else show();
+            };
         }
 
         /// <summary>Re-applies every interface text in the current language</summary>
@@ -244,6 +267,8 @@ namespace MemToM3TO
                 control.Text = control is HudCaption ? Theme.Spaced(L.T(key)) : L.T(key);
 
             btnLanguage.Text = LanguageButtonText(L.Current);
+            settingsTip.SetToolTip(btnSettings, $"{L.T("settings.gamePath")} · {L.T("settings.output")}");
+            settingsTip.SetToolTip(btnUpdate, L.T("update.tooltip"));
             // Same width for every language, wide enough for the longest label (letters are spread out)
             btnLanguage.Width = L.Languages.Max(l => TextRenderer.MeasureText(Theme.Spaced(LanguageButtonText(l.Code)), btnLanguage.Font).Width) + 40;
             PlaceHeaderButtons();
@@ -260,6 +285,8 @@ namespace MemToM3TO
         {
             if (header == null) return;
             btnLanguage.Location = new Point(header.Width - btnLanguage.Width - Gutter - 10, 16);
+            btnSettings.Location = new Point(btnLanguage.Left - btnSettings.Width - 8, 16);
+            btnUpdate.Location = new Point(btnSettings.Left - btnUpdate.Width - 8, 16);
             header.Invalidate();
         }
 
@@ -272,6 +299,9 @@ namespace MemToM3TO
         {
             header = new Panel { Dock = DockStyle.Top, Height = 96, BackColor = Theme.Background };
             header.Controls.Add(btnLanguage);
+            header.Controls.Add(btnSettings);
+            header.Controls.Add(btnUpdate);
+            btnUpdate.Click += async (_, _) => await CheckForUpdateAsync();
             header.Resize += (_, _) =>
             {
                 PlaceHeaderButtons();
@@ -283,13 +313,15 @@ namespace MemToM3TO
                 Theme.Smooth(g);
                 var w = header.Width;
 
-                using (var bg = new LinearGradientBrush(new Rectangle(0, 0, w, header.Height), Color.FromArgb(14, 26, 38), Theme.Background, LinearGradientMode.Vertical))
+                using (var bg = new SolidBrush(Theme.Background))
                     g.FillRectangle(bg, 0, 0, w, header.Height);
-
-                // Faint diagonal scan lines on the right
-                using (var scan = new Pen(Theme.Holo.WithAlpha(14)))
-                    for (int x = w - 420; x < w + 100; x += 14)
-                        g.DrawLine(scan, x, 0, x - 60, header.Height);
+                // Soft blue glow in the top right corner
+                using (var glowPath = new GraphicsPath())
+                {
+                    glowPath.AddEllipse(w * 0.78f - 520, -260, 1040, 440);
+                    using var glow = new PathGradientBrush(glowPath) { CenterColor = Color.FromArgb(15, 38, 56), SurroundColors = new[] { Theme.Background } };
+                    g.FillPath(glow, glowPath);
+                }
 
                 TextRenderer.DrawText(g, "MEM", Theme.HeadingLarge, new Point(Gutter + 4, 16), Theme.Text);
                 var memWidth = Gutter + TextRenderer.MeasureText(g, "MEM", Theme.HeadingLarge).Width;
@@ -302,11 +334,9 @@ namespace MemToM3TO
                 var size = TextRenderer.MeasureText(g, right, Theme.HeadingCondensed);
                 TextRenderer.DrawText(g, right, Theme.HeadingCondensed, new Point(w - size.Width - Gutter - 6, 60), Theme.TextMuted);
 
-                // Bottom rule: orange segment then fading holo line
-                using (var orange = new SolidBrush(Theme.Omni))
-                    g.FillRectangle(orange, Gutter + 6, header.Height - 8, 140, 3);
-                using (var line = new LinearGradientBrush(new Rectangle(Gutter + 150, header.Height - 7, Math.Max(1, w - 2 * Gutter - 156), 1), Theme.Holo.WithAlpha(150), Theme.Holo.WithAlpha(0), LinearGradientMode.Horizontal))
-                    g.FillRectangle(line, Gutter + 150, header.Height - 7, w - 2 * Gutter - 156, 1);
+                // Bottom rule
+                using (var line = new SolidBrush(Theme.BorderSoft))
+                    g.FillRectangle(line, 0, header.Height - 1, w, 1);
             };
             return header;
         }
@@ -326,7 +356,15 @@ namespace MemToM3TO
                 tiles.Controls.Add(tile);
             }
             card.Controls.Add(tiles);
+            txtGamePath.TextChanged += (_, _) => LoadGameLogos();
             return card;
+        }
+
+        /// <summary>Shows each game's logo, taken from its exe, when it is found in the game folder</summary>
+        private void LoadGameLogos()
+        {
+            foreach (var (tile, game) in new[] { (tileLE1, MEGame.LE1), (tileLE2, MEGame.LE2), (tileLE3, MEGame.LE3) })
+                tile.Logo = GameIcons.Load(txtGamePath.Text, game, 128);
         }
 
         private Control BuildFilesCard()
@@ -341,7 +379,7 @@ namespace MemToM3TO
 
             var listHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Input, Margin = new Padding(0, 2, 0, 2) };
             listHost.Controls.Add(lblEmpty);
-            listHost.Controls.Add(lstMem);
+            listHost.Controls.Add(new HudScrollHost(lstMem));
             lstMem.DrawItem += DrawFileItem;
             lstMem.SelectedIndexChanged += (_, _) => lstMem.Invalidate();
             layout.Controls.Add(Framed(listHost), 0, 1);
@@ -377,25 +415,83 @@ namespace MemToM3TO
         private Control BuildSettingsCard()
         {
             var card = Card("03", "card.settings");
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, BackColor = Theme.Panel };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, BackColor = Theme.Panel };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-            for (int i = 0; i < 3; i++)
-            {
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            }
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
 
-            AddInputRow(layout, 0, "settings.gamePath", gamePathInput, () => BrowseFolder(txtGamePath, L.T("dialog.gameFolder")));
-            AddInputRow(layout, 2, "settings.output", outputInput, () => BrowseFolder(txtOutput, L.T("dialog.outputFolder")));
-            AddInputRow(layout, 4, "settings.modName", modNameInput, null);
+            AddInputRow(layout, 0, "settings.modName", modNameInput, null);
             chkZip.Margin = new Padding(0, 8, 0, 0);
-            layout.Controls.Add(chkZip, 0, 6);
+            layout.Controls.Add(chkZip, 0, 2);
             layout.SetColumnSpan(chkZip, 2);
 
             card.Controls.Add(layout);
             return card;
+        }
+
+        /// <summary>Game folder and output folder, in a drop-down under the gear button of the header</summary>
+        private void BuildSettingsPopup()
+        {
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, BackColor = Theme.Panel };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            for (int i = 0; i < 2; i++)
+            {
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            }
+            // The popup closes when a folder dialog takes the focus: it is shown again after
+            AddInputRow(layout, 0, "settings.gamePath", gamePathInput, () => BrowseFromPopup(txtGamePath, "dialog.gameFolder"));
+            AddInputRow(layout, 2, "settings.output", outputInput, () => BrowseFromPopup(txtOutput, "dialog.outputFolder"));
+
+            var frame = new Panel { Size = new Size(SettingsPopupWidth, 2 * (26 + 38) + 28), Padding = new Padding(14), BackColor = Theme.Panel };
+            frame.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.Holo.WithAlpha(150));
+                e.Graphics.DrawRectangle(pen, 0, 0, frame.Width - 1, frame.Height - 1);
+            };
+            frame.Controls.Add(layout);
+            settingsPopup.Items.Add(new ToolStripControlHost(frame) { AutoSize = false, Size = frame.Size, Margin = Padding.Empty, Padding = Padding.Empty });
+            ToggleWith(btnSettings, settingsPopup, ShowSettings);
+        }
+
+        /// <summary>Says whether GitHub has a release newer than this one, and offers its page</summary>
+        private async Task CheckForUpdateAsync()
+        {
+            btnUpdate.Enabled = false;
+            try
+            {
+                var latest = await UpdateCheck.GetLatestAsync();
+                var installed = UpdateCheck.Normalize(typeof(MainForm).Assembly.GetName().Version ?? new Version(0, 0));
+                if (latest.Version != null && latest.Version > installed)
+                {
+                    if (MessageBox.Show(this, L.T("update.available", latest.Tag, AppVersion), L.T("update.title"),
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes && latest.Url != null)
+                        Process.Start(new ProcessStartInfo(latest.Url) { UseShellExecute = true });
+                }
+                else
+                    MessageBox.Show(this, L.T("update.latest", AppVersion), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or KeyNotFoundException)
+            {
+                MessageBox.Show(this, L.T("update.failed", ex.Message), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                btnUpdate.Enabled = true;
+            }
+        }
+
+        private void ShowSettings() =>
+            settingsPopup.Show(btnSettings, new Point(btnSettings.Width - SettingsPopupWidth, btnSettings.Height + 4));
+
+        private void BrowseFromPopup(TextBox target, string descriptionKey)
+        {
+            settingsPopup.Close();
+            BrowseFolder(target, L.T(descriptionKey));
+            ShowSettings();
         }
 
         /// <summary>Mount priority and TLK ID side by side, then the web page and the description</summary>
@@ -421,7 +517,8 @@ namespace MemToM3TO
             // Text written to moddesc.ini, shown by Mod Manager
             descriptionInput.Box.Multiline = true;
             descriptionInput.Box.AcceptsReturn = true;
-            descriptionInput.Box.ScrollBars = ScrollBars.Vertical;
+            descriptionInput.Controls.Remove(descriptionInput.Box);
+            descriptionInput.Controls.Add(new HudScrollHost(descriptionInput.Box));
             sourceUrlInput.Box.PlaceholderText = "https://www.nexusmods.com/...";
             foreach (var (caption, input, row) in new[] { (lblSourceUrl, sourceUrlInput, 2), (lblAuthor, authorInput, 4), (lblDescription, descriptionInput, 6) })
             {
@@ -705,13 +802,13 @@ namespace MemToM3TO
         /// <summary>Wraps a borderless control in a thin border</summary>
         private static Control Framed(Control inner)
         {
-            var frame = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Border, Padding = new Padding(1), Margin = inner.Margin };
+            var frame = new Panel { Dock = DockStyle.Fill, BackColor = Theme.BorderSoft, Padding = new Padding(1), Margin = inner.Margin };
             inner.Dock = DockStyle.Fill;
             if (inner is RichTextBox)
             {
                 // RichTextBox has no padding: give it some room inside the frame
                 var pad = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Input, Padding = new Padding(10, 8, 4, 4) };
-                pad.Controls.Add(inner);
+                pad.Controls.Add(new HudScrollHost(inner));
                 frame.Controls.Add(pad);
             }
             else
@@ -739,18 +836,24 @@ namespace MemToM3TO
             var path = (string)lstMem.Items[e.Index];
             bool selected = (e.State & DrawItemState.Selected) != 0;
 
-            using (var bg = new SolidBrush(selected ? Theme.Holo.WithAlpha(38) : Theme.Input))
+            using (var bg = new SolidBrush(Theme.Input))
                 g.FillRectangle(bg, e.Bounds);
+            var row = new Rectangle(e.Bounds.X + 4, e.Bounds.Y + 2, e.Bounds.Width - 8, e.Bounds.Height - 4);
             if (selected)
             {
-                using var bar = new SolidBrush(Theme.Holo);
-                g.FillRectangle(bar, e.Bounds.X, e.Bounds.Y + 4, 3, e.Bounds.Height - 8);
+                using var glow = new LinearGradientBrush(row, Theme.Omni.WithAlpha(46), Theme.Omni.WithAlpha(6), LinearGradientMode.Horizontal);
+                g.FillRectangle(glow, row);
             }
-            using (var sep = new Pen(Theme.Border.WithAlpha(120)))
-                g.DrawLine(sep, e.Bounds.X + 10, e.Bounds.Bottom - 1, e.Bounds.Right - 10, e.Bounds.Bottom - 1);
+            else
+            {
+                using var tile = new SolidBrush(Theme.PanelLight);
+                g.FillRectangle(tile, row);
+            }
+            using (var edge = new SolidBrush(selected ? Theme.Omni : Theme.Border))
+                g.FillRectangle(edge, row.X, row.Y, 2, row.Height);
 
-            TextRenderer.DrawText(g, (e.Index + 1).ToString("D2"), Theme.Heading, new Rectangle(e.Bounds.X + 12, e.Bounds.Y, 32, e.Bounds.Height),
-                Theme.Omni, TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, (e.Index + 1).ToString("D2"), Theme.Heading, new Rectangle(e.Bounds.X + 14, e.Bounds.Y, 32, e.Bounds.Height),
+                selected ? Theme.Omni : Theme.TextMuted, TextFormatFlags.VerticalCenter);
 
             var textX = e.Bounds.X + 48;
             var countText = textureCounts.TryGetValue(path, out var count) ? L.T("files.textures", count) : "";
@@ -761,18 +864,18 @@ namespace MemToM3TO
             }.Where(t => t != null));
             var countWidth = Math.Min(e.Bounds.Width / 3, Math.Max(TextRenderer.MeasureText(countText, Theme.BodySmall).Width,
                 TextRenderer.MeasureText(optionText, Theme.BodySmall).Width) + 12);
-            TextRenderer.DrawText(g, Path.GetFileName(path), Theme.Body, new Rectangle(textX, e.Bounds.Y + 3, e.Bounds.Width - textX - countWidth, 20),
-                Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, DescribeLocation(path), Theme.BodySmall, new Rectangle(textX, e.Bounds.Y + 21, e.Bounds.Width - textX - countWidth, 16),
+            TextRenderer.DrawText(g, Path.GetFileName(path), Theme.Body, new Rectangle(textX, e.Bounds.Y + 5, e.Bounds.Width - textX - countWidth, 20),
+                selected ? Color.White : Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, DescribeLocation(path), Theme.BodySmall, new Rectangle(textX, e.Bounds.Y + 23, e.Bounds.Width - textX - countWidth, 16),
                 Theme.TextMuted, TextFormatFlags.PathEllipsis | TextFormatFlags.NoPrefix);
             if (optionText.Length == 0)
                 TextRenderer.DrawText(g, countText, Theme.BodySmall, new Rectangle(e.Bounds.Right - countWidth, e.Bounds.Y, countWidth - 8, e.Bounds.Height),
                     Theme.Holo, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             else
             {
-                TextRenderer.DrawText(g, countText, Theme.BodySmall, new Rectangle(e.Bounds.Right - countWidth, e.Bounds.Y + 4, countWidth - 8, 16),
+                TextRenderer.DrawText(g, countText, Theme.BodySmall, new Rectangle(e.Bounds.Right - countWidth, e.Bounds.Y + 6, countWidth - 8, 16),
                     Theme.Holo, TextFormatFlags.Right);
-                TextRenderer.DrawText(g, optionText, Theme.BodySmall, new Rectangle(e.Bounds.Right - countWidth, e.Bounds.Y + 21, countWidth - 8, 16),
+                TextRenderer.DrawText(g, optionText, Theme.BodySmall, new Rectangle(e.Bounds.Right - countWidth, e.Bounds.Y + 23, countWidth - 8, 16),
                     Theme.Omni, TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
@@ -1126,11 +1229,14 @@ namespace MemToM3TO
             if (Converter.ResolveGameRoot(txtGamePath.Text, SelectedGame) == null)
             {
                 MessageBox.Show(this, L.T("msg.gameNotFound", Converter.GameNumber(SelectedGame)), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ShowSettings();
                 return;
             }
             if (string.IsNullOrWhiteSpace(txtModName.Text) || string.IsNullOrWhiteSpace(txtOutput.Text))
             {
                 MessageBox.Show(this, L.T("msg.missingFields"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (string.IsNullOrWhiteSpace(txtOutput.Text))
+                    ShowSettings();
                 return;
             }
             if (!TryReadModInfo(out var mountPriority, out var tlkId))

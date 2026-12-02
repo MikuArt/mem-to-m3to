@@ -59,9 +59,10 @@ namespace MemToM3TO.Ui
             layout.Controls.Add(new HudCaption(L.T("deps.search")), 0, 0);
             layout.Controls.Add(new HudCaption(L.T("deps.chosen")), 2, 0);
             layout.Controls.Add(Framed(txtSearch), 0, 1);
-            layout.Controls.Add(Framed(lstKnown), 0, 2);
-            layout.Controls.Add(Framed(lstChosen), 2, 1);
-            layout.SetRowSpan(lstChosen.Parent, 2);
+            layout.Controls.Add(Framed(new HudScrollHost(lstKnown)), 0, 2);
+            var chosen = Framed(new HudScrollHost(lstChosen));
+            layout.Controls.Add(chosen, 2, 1);
+            layout.SetRowSpan(chosen, 2);
 
             var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.Panel, Margin = Padding.Empty };
             foreach (var height in new[] { 40, 40, 40, 0 })

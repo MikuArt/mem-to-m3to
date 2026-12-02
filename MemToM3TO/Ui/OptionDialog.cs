@@ -12,8 +12,8 @@ namespace MemToM3TO.Ui
         /// <summary>Characters Mod Manager's moddesc struct parser cannot take in a value</summary>
         private static readonly char[] Forbidden = { ';', ',', '(', ')', '"', '=', '[', ']' };
 
-        private readonly ComboBox cboGroup = NewCombo();
-        private readonly ComboBox cboName = NewCombo();
+        private readonly HudComboBox cboGroup = NewCombo();
+        private readonly HudComboBox cboName = NewCombo();
         private readonly IReadOnlyCollection<(string Group, string Name)> existing;
         private readonly PictureBox preview = new()
         {
@@ -88,7 +88,7 @@ namespace MemToM3TO.Ui
             layout.Controls.Add(buttons, 0, 9);
             Controls.Add(layout);
 
-            cboGroup.Items.AddRange(existing.Select(x => x.Group).Where(g => g != null).Distinct(StringComparer.OrdinalIgnoreCase).Cast<object>().ToArray());
+            cboGroup.SetItems(existing.Select(x => x.Group).Where(g => g != null).Distinct(StringComparer.OrdinalIgnoreCase));
             cboGroup.TextChanged += (_, _) => FillNames();
             cboGroup.Text = current?.Group ?? "";
             FillNames();
@@ -102,7 +102,7 @@ namespace MemToM3TO.Ui
                 if (e.KeyCode == Keys.Enter) Accept();
                 else if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel;
                 // Ctrl+V pastes an image, unless text is being pasted into a drop-down
-                else if (e.Control && e.KeyCode == Keys.V && (ImageDrop.ClipboardHasImage() || !(ActiveControl is ComboBox) && Clipboard.ContainsText()))
+                else if (e.Control && e.KeyCode == Keys.V && (ImageDrop.ClipboardHasImage() || !(ActiveControl is TextBox) && Clipboard.ContainsText()))
                 {
                     e.SuppressKeyPress = true;
                     await TakeImageAsync(Clipboard.GetDataObject());
@@ -243,29 +243,22 @@ namespace MemToM3TO.Ui
             ImagePath = image == null ? null : path;
         }
 
-        private static ComboBox NewCombo() => new()
+        private static HudComboBox NewCombo()
         {
-            DropDownStyle = ComboBoxStyle.DropDown,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Input,
-            ForeColor = Theme.Text,
-            Font = Theme.Body,
-            Dock = DockStyle.Fill,
-            MaxLength = 60,
-            AutoCompleteMode = AutoCompleteMode.SuggestAppend,
-            AutoCompleteSource = AutoCompleteSource.ListItems
-        };
+            var combo = new HudComboBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            combo.Box.MaxLength = 60;
+            return combo;
+        }
 
         /// <summary>Offers the option names already used in the typed group</summary>
         private void FillNames()
         {
             var text = cboName.Text;
             var group = Group;
-            cboName.Items.Clear();
-            cboName.Items.AddRange(existing.Where(x => string.Equals(x.Group, group, StringComparison.OrdinalIgnoreCase))
-                .Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Cast<object>().ToArray());
+            cboName.SetItems(existing.Where(x => string.Equals(x.Group, group, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase));
             cboName.Text = text;
-            cboName.SelectionStart = text.Length;
+            cboName.Box.SelectionStart = text.Length;
         }
 
         private static string Clean(string text) => string.IsNullOrWhiteSpace(text) ? null : string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries));
