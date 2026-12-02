@@ -7,7 +7,7 @@ Game: **Mass Effect Legendary Edition**
 | Field | Value |
 |---|---|
 | Mod name | MEM to M3TO Converter |
-| Version | 1.2.0 |
+| Version | 1.3.0 |
 | Category | Utilities |
 | Language | English |
 | Author | MikuArt |
@@ -30,9 +30,9 @@ Paste the content of `description.bbcode`.
 
 | Field | Value |
 |---|---|
-| File | `publish/MemToM3TO-v1.2.0-win-x64.zip` |
+| File | `publish/MemToM3TO-v1.3.0-win-x64.zip` |
 | File name | MEM to M3TO Converter |
-| Version | 1.2.0 |
+| Version | 1.3.0 |
 | Category | Main files |
 | Description | Standalone Windows x64 build. Extract and run MemToM3TO.exe. |
 

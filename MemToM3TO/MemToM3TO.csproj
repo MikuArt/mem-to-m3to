@@ -13,7 +13,7 @@
     <SelfContained>true</SelfContained>
     <AssemblyName>MemToM3TO</AssemblyName>
     <RootNamespace>MemToM3TO</RootNamespace>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <!-- Controls are built in code, not with the WinForms designer -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
