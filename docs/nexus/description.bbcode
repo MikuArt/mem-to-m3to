@@ -30,9 +30,10 @@ Many texture mods are only released as .mem files. This tool lets you turn them 
 [*]Large mips stored in the mod's own texture file cache ([b].tfc[/b]), with small [b]TO_[/b] packages, as the Texture Override documentation recommends
 [*][b]Install options[/b]: group several texture mods into one M3TO mod and let users pick them in Mod Manager at install time (exclusive choices or checkboxes), with an image for each option
 [*][b]Mod info[/b]: original author, web page, description and banner, filled automatically from the Nexus page when you paste its link
-[*][b]Dependencies[/b]: mods required to install, searched in the ME3Tweaks database or read from the Nexus requirements
+[*][b]Dependencies[/b], set in each file's option window and searched in the ME3Tweaks database or read from the Nexus requirements: a named option becomes a patch, checked automatically when those mods are installed; without an option name, they are required for the whole mod
 [*]DLC mount priority and TLK string ID (automatic by default)
 [*]Detailed, color-coded log of every converted or skipped texture
+[*][b]Update check[/b]: the button at the top right tells you when a newer version is available on GitHub
 [*]Interface in [b]7 languages[/b]: English, French, German, Spanish, Italian, Polish, Russian (follows your Windows language, can be changed at any time)
 [*]Standalone: no .NET runtime or other software to install
 [/list]
@@ -54,7 +55,7 @@ Many texture mods are only released as .mem files. This tool lets you turn them 
 [*]Extract the archive anywhere and run [b]MemToM3TO.exe[/b]
 [*]Choose the game (it is preselected from the first .mem you add)
 [*]Add your [b].mem[/b], [b].zip[/b] or [b].7z[/b] files (button or drag and drop). [i]Order matters: when two files change the same texture, the last one wins, like a MEM install.[/i]
-[*]Check the Mass Effect Legendary Edition folder (detected automatically when possible) and the output folder
+[*]Check the Mass Effect Legendary Edition folder (detected automatically when possible) and the output folder, under the [b]⚙[/b] button at the top right
 [*]Click [b]Convert to M3TO[/b]
 [*]Drop the generated [b].7z[/b] (or folder) into ME3Tweaks Mod Manager and install it
 [/list]
