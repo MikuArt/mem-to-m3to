@@ -22,19 +22,20 @@ Many texture mods are only released as .mem files. This tool lets you turn them 
 
 [size=5][b]Features[/b][/size]
 [list]
-[*]Converts one or several [b].mem[/b] files, or [b].zip[/b] / [b].7z[/b] archives containing them, into a ready-to-install M3TO mod
+[*]Converts one or several [b].mem[/b] files, or [b].zip[/b] / [b].7z[/b] / [b].rar[/b] archives containing them, into a ready-to-install M3TO mod
 [*]Choice of the target game (LE1, LE2, LE3), preselected automatically from the .mem file
 [*]Supports BC7 / BC5 textures (DX10 DDS), cubemap faces and non-shared textures (BioH, level files)
 [*][b]Dependent mods[/b]: textures meant for other mods are found by scanning the DLC mods installed in your game
-[*]Optionally packs the result into a [b].7z[/b] you can drop straight into Mod Manager
+[*]Outputs a single [b].7z[/b] you can drop straight into Mod Manager (or a plain folder if you prefer)
 [*]Large mips stored in the mod's own texture file cache ([b].tfc[/b]), with small [b]TO_[/b] packages, as the Texture Override documentation recommends
-[*][b]Install options[/b]: group several texture mods into one M3TO mod and let users pick them in Mod Manager at install time (exclusive choices or checkboxes), with an image for each option
-[*][b]Mod info[/b]: original author, web page, description and banner, filled automatically from the Nexus page when you paste its link
-[*][b]Dependencies[/b], set in each file's option window and searched in the ME3Tweaks database or read from the Nexus requirements: a named option becomes a patch, checked automatically when those mods are installed; without an option name, they are required for the whole mod
+[*][b]Install options[/b]: group several texture mods into one M3TO mod and let users pick them in Mod Manager at install time (exclusive choices, each group with a "None" choice to skip it, or checkboxes), with a description and an image for each option
+[*][b]Mod info[/b]: original author, version, web page, description and banner, filled automatically from the Nexus page when you paste its link
+[*][b]Dependencies[/b], set in each file's option window and searched in the ME3Tweaks database, read from the Nexus requirements, read from a mod on your PC (folder or archive), or detected from the installed mods your textures come from: an option without a group becomes a patch, checked automatically when those mods are installed; an option in a group stays a choice that can only be picked when they are installed; without an option name, they are required for the whole mod
 [*]DLC mount priority and TLK string ID (automatic by default)
 [*]Detailed, color-coded log of every converted or skipped texture
-[*][b]Update check[/b]: the button at the top right tells you when a newer version is available on GitHub
+[*][b]Automatic updates[/b]: at launch the app offers to install a newer version from GitHub (download, integrity check and restart, settings kept); the button at the top right checks again at any time
 [*]Interface in [b]7 languages[/b]: English, French, German, Spanish, Italian, Polish, Russian (follows your Windows language, can be changed at any time)
+[*]Remembers your setup (language, game, folders, .7z choice) between sessions
 [*]Standalone: no .NET runtime or other software to install
 [/list]
 
@@ -54,7 +55,7 @@ Many texture mods are only released as .mem files. This tool lets you turn them 
 [list=1]
 [*]Extract the archive anywhere and run [b]MemToM3TO.exe[/b]
 [*]Choose the game (it is preselected from the first .mem you add)
-[*]Add your [b].mem[/b], [b].zip[/b] or [b].7z[/b] files (button or drag and drop). [i]Order matters: when two files change the same texture, the last one wins, like a MEM install.[/i]
+[*]Add your [b].mem[/b], [b].zip[/b], [b].7z[/b] or [b].rar[/b] files (button or drag and drop). [i]Order matters: when two files change the same texture, the last one wins, like a MEM install.[/i]
 [*]Check the Mass Effect Legendary Edition folder (detected automatically when possible) and the output folder, under the [b]⚙[/b] button at the top right
 [*]Click [b]Convert to M3TO[/b]
 [*]Drop the generated [b].7z[/b] (or folder) into ME3Tweaks Mod Manager and install it
@@ -101,6 +102,6 @@ Source code: [url=https://github.com/MikuArt/mem-to-m3to]github.com/MikuArt/mem-
 [*][url=https://github.com/ME3Tweaks/LegendaryExplorer]LegendaryExplorerCore[/url] by ME3Tweaks, for reading and writing game packages
 [*][url=https://github.com/MassEffectModder/MassEffectModder]MassEffectModder[/url] by aquadran, for the .mem format and the texture maps
 [*][url=https://github.com/ME3Tweaks/ME3TweaksCore]ME3TweaksCore[/url] by ME3Tweaks, for the M3TO format and the DLC starter kit files
-[*][url=https://www.7-zip.org/]7-Zip[/url] by Igor Pavlov, for .zip / .7z support
+[*][url=https://www.7-zip.org/]7-Zip[/url] by Igor Pavlov, for .zip / .7z / .rar support
 [/list]
 This tool is not affiliated with ME3Tweaks, MassEffectModder, BioWare or Electronic Arts.

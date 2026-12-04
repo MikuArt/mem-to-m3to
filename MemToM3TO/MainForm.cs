@@ -54,6 +54,8 @@ namespace MemToM3TO
         private readonly HudTextBox sourceUrlInput = new();
         private readonly HudTextBox authorInput = new();
         private readonly HudCaption lblAuthor = new("") { BackColor = Theme.Panel };
+        private readonly HudTextBox versionInput = new();
+        private readonly HudCaption lblVersion = new("") { BackColor = Theme.Panel };
         private readonly HudTextBox descriptionInput = new();
         private readonly HudCaption lblSourceUrl = new("") { BackColor = Theme.Panel };
         private readonly HudCaption lblDescription = new("") { BackColor = Theme.Panel };
@@ -96,6 +98,8 @@ namespace MemToM3TO
         private readonly Dictionary<string, (string Group, string Name)> fileOptions = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Image of each install option, by <see cref="OptionKey"/></summary>
         private readonly Dictionary<string, string> optionImages = new();
+        /// <summary>Text shown under each install option in Mod Manager, by <see cref="OptionKey"/></summary>
+        private readonly Dictionary<string, string> optionDescriptions = new();
         /// <summary>Image shown above the description in Mod Manager: a file, or the Nexus main image fetched with the summary</summary>
         private string bannerPath;
         /// <summary>Banner image downscaled for a fast preview, and the part of it kept by the crop</summary>
@@ -110,7 +114,7 @@ namespace MemToM3TO
             Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Input, Margin = new Padding(0, 0, 6, 4), Cursor = Cursors.Hand
         };
         private readonly HudCaption lblBanner = new("") { BackColor = Theme.Panel };
-        private readonly HudButton btnBannerClear = new() { Dock = DockStyle.Fill, Style = HudButtonStyle.Danger, BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, 4), Text = "✕" };
+        private readonly HudButton btnBannerClear = new() { Dock = DockStyle.Fill, Style = HudButtonStyle.Danger, BackColor = Theme.Panel, Margin = new Padding(0, 0, 0, 4), Text = "✕", Glyph = true, Font = new Font("Segoe UI Symbol", 11f) };
         private CancellationTokenSource bannerCts;
         /// <summary>Mods each file needs, as DLC folder names: an automatic option on option files, a requirement of the whole mod on base files</summary>
         private readonly Dictionary<string, List<string>> fileDeps = new(StringComparer.OrdinalIgnoreCase);
@@ -180,8 +184,15 @@ namespace MemToM3TO
             Translate(btnCancel, "btn.cancel");
             BuildLanguageMenu();
 
-            txtOutput.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "M3TO Mods");
-            txtGamePath.Text = DetectGamePath();
+            // Last session's setup, else the defaults. A game folder that no longer exists is detected again
+            var settings = AppSettings.Current;
+            txtOutput.Text = string.IsNullOrWhiteSpace(settings.OutputFolder)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "M3TO Mods")
+                : settings.OutputFolder;
+            txtGamePath.Text = Directory.Exists(settings.GamePath) ? settings.GamePath : DetectGamePath();
+            chkZip.Checked = settings.SevenZipOnly ?? true;
+            if (settings.Game is { } game)
+                SelectGame(game);
             txtModName.Text = "MyTextureMod";
             txtModName.TextChanged += (_, _) =>
             {
@@ -210,9 +221,21 @@ namespace MemToM3TO
             base.OnLoad(e);
         }
 
+        protected override async void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            await CheckForUpdateAsync(true);
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             L.Changed -= ApplyLanguage;
+            var settings = AppSettings.Current;
+            settings.Game = SelectedGame;
+            settings.GamePath = txtGamePath.Text.Trim();
+            settings.OutputFolder = txtOutput.Text.Trim();
+            settings.SevenZipOnly = chkZip.Checked;
+            settings.Save();
             base.OnFormClosed(e);
         }
 
@@ -301,7 +324,7 @@ namespace MemToM3TO
             header.Controls.Add(btnLanguage);
             header.Controls.Add(btnSettings);
             header.Controls.Add(btnUpdate);
-            btnUpdate.Click += async (_, _) => await CheckForUpdateAsync();
+            btnUpdate.Click += async (_, _) => await CheckForUpdateAsync(false);
             header.Resize += (_, _) =>
             {
                 PlaceHeaderButtons();
@@ -405,6 +428,12 @@ namespace MemToM3TO
         private void AddFileButton(TableLayoutPanel panel, int column, string textKey, HudButtonStyle style, Action onClick, string fixedText = null)
         {
             var btn = new HudButton { Text = fixedText, Style = style, Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(column == 0 ? 0 : 4, 0, 4, 0) };
+            // A lone symbol is centered on its drawn shape, not on the font's text box
+            if (fixedText != null)
+            {
+                btn.Glyph = true;
+                btn.Font = new Font("Segoe UI Symbol", 10f);
+            }
             if (textKey != null)
                 Translate(btn, textKey);
             btn.Click += (_, _) => onClick();
@@ -457,30 +486,78 @@ namespace MemToM3TO
             ToggleWith(btnSettings, settingsPopup, ShowSettings);
         }
 
-        /// <summary>Says whether GitHub has a release newer than this one, and offers its page</summary>
-        private async Task CheckForUpdateAsync()
+        /// <summary>
+        /// Looks for a newer release on GitHub and offers to install it. At startup (<paramref name="silent"/>) nothing is
+        /// shown unless an update is found; from the button, "up to date" and errors are shown too
+        /// </summary>
+        private async Task CheckForUpdateAsync(bool silent)
         {
             btnUpdate.Enabled = false;
             try
             {
                 var latest = await UpdateCheck.GetLatestAsync();
-                var installed = UpdateCheck.Normalize(typeof(MainForm).Assembly.GetName().Version ?? new Version(0, 0));
-                if (latest.Version != null && latest.Version > installed)
+                if (latest.Version == null || latest.Version <= UpdateCheck.Installed)
                 {
-                    if (MessageBox.Show(this, L.T("update.available", latest.Tag, AppVersion), L.T("update.title"),
+                    if (!silent)
+                        MessageBox.Show(this, L.T("update.latest", AppVersion), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                // Never interrupt a conversion: the button can be used once it is over
+                if (busy) return;
+
+                if (latest.ZipUrl == null || !UpdateCheck.CanInstall())
+                {
+                    // No package, or a folder the app cannot write to: the download page instead
+                    if (MessageBox.Show(this, L.T("update.availablePage", latest.Tag, AppVersion), L.T("update.title"),
                             MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes && latest.Url != null)
                         Process.Start(new ProcessStartInfo(latest.Url) { UseShellExecute = true });
+                    return;
                 }
-                else
-                    MessageBox.Show(this, L.T("update.latest", AppVersion), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (MessageBox.Show(this, L.T("update.available", latest.Tag, AppVersion), L.T("update.title"),
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                    return;
+                await InstallUpdateAsync(latest);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or KeyNotFoundException)
             {
-                MessageBox.Show(this, L.T("update.failed", ex.Message), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (!silent)
+                    MessageBox.Show(this, L.T("update.failed", ex.Message), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
-                btnUpdate.Enabled = true;
+                if (!IsDisposed) btnUpdate.Enabled = true;
+            }
+        }
+
+        /// <summary>Downloads the release with progress (Cancel stops it), then closes the app so the script can replace it</summary>
+        private async Task InstallUpdateAsync(UpdateCheck.Release release)
+        {
+            SetBusy(true);
+            SetStatus("update.downloading", Theme.Omni, release.Tag);
+            cts = new CancellationTokenSource();
+            progressBar.Value = 0;
+            try
+            {
+                await UpdateCheck.PrepareInstallAsync(release, (done, total) => BeginInvoke(() =>
+                {
+                    if (total <= 0) return;
+                    progressBar.Maximum = 100;
+                    progressBar.Value = (int)(done * 100 / total);
+                }), cts.Token);
+                Log(LogLevel.Success, L.T("update.restarting", release.Tag));
+                FlushLog();
+                Close();
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatus("status.cancelled", Theme.Omni);
+                SetBusy(false);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("status.failed", Theme.Danger);
+                SetBusy(false);
+                MessageBox.Show(this, L.T("update.installFailed", ex.Message), L.T("update.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -520,7 +597,7 @@ namespace MemToM3TO
             descriptionInput.Controls.Remove(descriptionInput.Box);
             descriptionInput.Controls.Add(new HudScrollHost(descriptionInput.Box));
             sourceUrlInput.Box.PlaceholderText = "https://www.nexusmods.com/...";
-            foreach (var (caption, input, row) in new[] { (lblSourceUrl, sourceUrlInput, 2), (lblAuthor, authorInput, 4), (lblDescription, descriptionInput, 6) })
+            foreach (var (caption, input, row) in new[] { (lblSourceUrl, sourceUrlInput, 2), (lblDescription, descriptionInput, 6) })
             {
                 input.Dock = DockStyle.Fill;
                 input.Margin = new Padding(0, 0, 0, 4);
@@ -528,8 +605,26 @@ namespace MemToM3TO
                 panel.Controls.Add(caption, 0, row);
                 panel.SetColumnSpan(caption, 2);
             }
-            panel.Controls.Add(authorInput, 0, 5);
-            panel.SetColumnSpan(authorInput, 2);
+
+            // Author and version side by side; the author caption is longer
+            var authorRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, BackColor = Theme.Panel, Margin = Padding.Empty };
+            authorRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
+            authorRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
+            authorRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            authorRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            foreach (var (caption, input, column) in new[] { (lblAuthor, authorInput, 0), (lblVersion, versionInput, 1) })
+            {
+                input.Dock = DockStyle.Fill;
+                input.Margin = new Padding(column == 0 ? 0 : 6, 0, column == 0 ? 6 : 0, 4);
+                caption.Margin = new Padding(column == 0 ? 0 : 6, 0, 0, 3);
+                authorRow.Controls.Add(caption, column, 0);
+                authorRow.Controls.Add(input, column, 1);
+            }
+            // Mod Manager wants a dotted number
+            versionInput.Box.KeyPress += (_, e) => e.Handled = !char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar) && e.KeyChar != '.';
+            panel.Controls.Add(authorRow, 0, 4);
+            panel.SetColumnSpan(authorRow, 2);
+            panel.SetRowSpan(authorRow, 2);
             panel.Controls.Add(descriptionInput, 0, 7);
             panel.SetColumnSpan(descriptionInput, 2);
 
@@ -714,6 +809,8 @@ namespace MemToM3TO
             lblDescription.Text = Theme.Spaced(L.T("settings.description"));
             lblAuthor.Text = Theme.Spaced(L.T("settings.author"));
             authorInput.Box.PlaceholderText = L.T("settings.authorHint");
+            lblVersion.Text = Theme.Spaced(L.T("settings.version"));
+            versionInput.Box.PlaceholderText = L.T("settings.versionHint");
             lblBanner.Text = Theme.Spaced(L.T("settings.banner"));
             bannerPreview.Invalidate();
             descriptionInput.Box.PlaceholderText = L.T("settings.descriptionHint");
@@ -1057,9 +1154,12 @@ namespace MemToM3TO
                 return;
             }
             (string Group, string Name)? current = fileOptions.TryGetValue(selected[0], out var o) ? o : null;
-            var currentImage = current is { } c ? optionImages.GetValueOrDefault(OptionKey(c.Group, c.Name)) : null;
-            using var dialog = new OptionDialog(fileOptions.Values.ToList(), current, currentImage, sourceUrlInput.Box.Text,
-                SelectedGame, fileDeps.GetValueOrDefault(selected[0]) ?? new List<string>(), dlcNames);
+            var currentKey = current is { } c ? OptionKey(c.Group, c.Name) : null;
+            var currentImage = currentKey == null ? null : optionImages.GetValueOrDefault(currentKey);
+            var currentDescription = currentKey == null ? null : optionDescriptions.GetValueOrDefault(currentKey);
+            using var dialog = new OptionDialog(fileOptions.Values.ToList(), current, currentImage, currentDescription, sourceUrlInput.Box.Text,
+                SelectedGame, fileDeps.GetValueOrDefault(selected[0]) ?? new List<string>(), dlcNames,
+                (progress, ct) => DetectDependenciesAsync(selected, progress, ct));
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             foreach (var (folder, dlcName) in dialog.DlcNames)
                 dlcNames[folder] = dlcName;
@@ -1079,11 +1179,13 @@ namespace MemToM3TO
             }
             if (name != null)
             {
-                // Joining an option that has an image keeps it, unless an image was picked
+                // Joining an option that has an image or a description keeps it, unless a new one was given
                 var key = OptionKey(group, name);
-                bool sameOption = current is { } prev && OptionKey(prev.Group, prev.Name) == key;
+                bool sameOption = currentKey == key;
                 if (dialog.ImagePath != null) optionImages[key] = dialog.ImagePath;
                 else if (sameOption) optionImages.Remove(key);
+                if (dialog.Description != null) optionDescriptions[key] = dialog.Description;
+                else if (sameOption) optionDescriptions.Remove(key);
             }
             lstMem.Invalidate();
         }
@@ -1097,7 +1199,8 @@ namespace MemToM3TO
         private async Task FillFromNexusAsync(bool overwrite)
         {
             if (Nexus.ParseModUrl(sourceUrlInput.Box.Text) is not { } mod) return;
-            if (!overwrite && descriptionInput.Box.Text.Trim().Length > 0 && authorInput.Box.Text.Trim().Length > 0 && bannerPath != null) return;
+            if (!overwrite && descriptionInput.Box.Text.Trim().Length > 0 && authorInput.Box.Text.Trim().Length > 0
+                && versionInput.Box.Text.Trim().Length > 0 && bannerPath != null) return;
             nexusCts?.Cancel();
             var cts = nexusCts = new CancellationTokenSource();
             btnNexus.Enabled = false;
@@ -1119,6 +1222,11 @@ namespace MemToM3TO
                 {
                     authorInput.Box.Text = info.Author;
                     Log(LogLevel.Success, L.T("nexus.authorFilled", info.Author));
+                }
+                if (DlcGenerator.ToModVersion(info.Version) is { } version && (overwrite || versionInput.Box.Text.Trim().Length == 0))
+                {
+                    versionInput.Box.Text = version;
+                    Log(LogLevel.Success, L.T("nexus.versionFilled", version));
                 }
                 if (info.PictureUrl != null && (overwrite || bannerPath == null))
                     await FillBannerFromNexusAsync(info.PictureUrl, cts.Token);
@@ -1164,7 +1272,8 @@ namespace MemToM3TO
                     options.Add(option = new InstallOption
                     {
                         Group = label.Group, Name = label.Name,
-                        ImagePath = optionImages.GetValueOrDefault(OptionKey(label.Group, label.Name))
+                        ImagePath = optionImages.GetValueOrDefault(OptionKey(label.Group, label.Name)),
+                        Description = optionDescriptions.GetValueOrDefault(OptionKey(label.Group, label.Name))
                     });
                 option.MemFiles.Add(file);
                 AddDeps(option.RequiredDlc, file);
@@ -1256,6 +1365,7 @@ namespace MemToM3TO
                 TlkId = tlkId,
                 SourceUrl = sourceUrlInput.Box.Text.Trim(),
                 Author = authorInput.Box.Text.Trim(),
+                Version = versionInput.Box.Text.Trim(),
                 Description = descriptionInput.Box.Text,
                 BannerPath = bannerPath,
                 BannerFocus = bannerFocus,
@@ -1285,9 +1395,9 @@ namespace MemToM3TO
                 FlushLog();
                 SetStatus("status.done", Theme.Success);
                 var installHint = result.ArchivePath != null
-                    ? L.T("msg.installZip", result.ArchivePath)
+                    ? L.T("msg.installZip")
                     : L.T("msg.installFolder");
-                MessageBox.Show(this, L.T("msg.result", result.Converted, result.Skipped, result.ModFolder, installHint),
+                MessageBox.Show(this, L.T("msg.result", result.Converted, result.Skipped, result.ArchivePath ?? result.ModFolder, installHint),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (OperationCanceledException)
@@ -1308,6 +1418,49 @@ namespace MemToM3TO
             }
         }
 
+        /// <summary>
+        /// Finds the installed mods the textures of <paramref name="files"/> come from (see <see cref="Converter.DetectTextureSources"/>),
+        /// logs what each file uses, and returns those mods with their readable names. Converts nothing
+        /// </summary>
+        private async Task<(List<string> Folders, Dictionary<string, string> Names)> DetectDependenciesAsync(IReadOnlyList<string> files,
+            Action<int, int> progress, CancellationToken ct)
+        {
+            var game = SelectedGame;
+            var gamePath = txtGamePath.Text;
+            if (Converter.ResolveGameRoot(gamePath, game) == null)
+                throw new DirectoryNotFoundException(L.T("msg.gameNotFound", Converter.GameNumber(game)));
+            var ownFolder = $"DLC_MOD_{Converter.SanitizeName(txtModName.Text)}";
+            Log(LogLevel.Info, L.T("log.detectStart", files.Count));
+            var sources = await Task.Run(() => Converter.DetectTextureSources(game, gamePath, files, ownFolder, Log, progress, ct), ct);
+
+            var known = await LoadKnownModNamesAsync(game);
+            var folders = new List<string>();
+            foreach (var file in files)
+            {
+                var s = sources[file];
+                var mods = string.Join(", ", s.Mods.OrderByDescending(m => m.Value).Select(m => $"{known.GetValueOrDefault(m.Key) ?? m.Key} ({m.Value})"));
+                Log(s.Mods.Count > 0 ? LogLevel.Highlight : LogLevel.Detail,
+                    L.T("log.detectFile", Path.GetFileName(file), s.Vanilla, s.Mods.Count == 0 ? "-" : mods, s.NotFound));
+                folders.AddRange(s.Mods.Keys.Where(f => !folders.Contains(f, StringComparer.OrdinalIgnoreCase)));
+            }
+            Log(LogLevel.Success, L.T("log.detectDone", folders.Count));
+            return (folders, folders.ToDictionary(f => f, f => known.GetValueOrDefault(f) ?? f, StringComparer.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Readable names of DLC folders from the ME3Tweaks database; empty if it cannot be loaded</summary>
+        private static async Task<Dictionary<string, string>> LoadKnownModNamesAsync(MEGame game)
+        {
+            try
+            {
+                return (await ThirdPartyMods.GetAsync(game)).GroupBy(m => m.Folder, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
         private void SetBusy(bool value)
         {
             busy = value;
@@ -1320,7 +1473,7 @@ namespace MemToM3TO
             chkZip.Enabled = !value;
             btnNexus.Enabled = !value && Nexus.ParseModUrl(sourceUrlInput.Box.Text) != null;
             btnBannerClear.Enabled = !value && bannerPath != null;
-            mountPriorityInput.Box.ReadOnly = tlkIdInput.Box.ReadOnly = sourceUrlInput.Box.ReadOnly = authorInput.Box.ReadOnly = descriptionInput.Box.ReadOnly = value;
+            mountPriorityInput.Box.ReadOnly = tlkIdInput.Box.ReadOnly = sourceUrlInput.Box.ReadOnly = authorInput.Box.ReadOnly = versionInput.Box.ReadOnly = descriptionInput.Box.ReadOnly = value;
             txtGamePath.ReadOnly = txtOutput.ReadOnly = txtModName.ReadOnly = value;
             if (value)
                 SetStatus("status.running", Theme.Omni);

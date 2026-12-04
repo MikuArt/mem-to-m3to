@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using LegendaryExplorerCore.Coalesced;
 using LegendaryExplorerCore.GameFilesystem;
 using LegendaryExplorerCore.Misc;
@@ -10,13 +11,17 @@ using LegendaryExplorerCore.TLK.ME1;
 namespace MemToM3TO
 {
     /// <summary>A folder at the mod root that Mod Manager adds to the DLC's cooked folder if the user picks it at install time</summary>
+    /// <param name="Folder">Null for an option that installs nothing (the "None" choice of a group)</param>
     /// <param name="Group">Options sharing a group are mutually exclusive; null for an independent checkbox</param>
     /// <param name="ImageAssetName">File in the mod's M3Images folder, null for none</param>
     public record AltDlcEntry(string Folder, string FriendlyName, string Description, string Group, bool CheckedByDefault)
     {
         public string ImageAssetName { get; init; }
         public int ImageHeight { get; init; }
-        /// <summary>DLC folders that must all be installed: Mod Manager then applies the option by itself. Empty for a manual option</summary>
+        /// <summary>
+        /// DLC folders that must all be installed. Without a group, Mod Manager then applies the option by itself;
+        /// in a group, the option stays a choice the user can only pick when they are installed. Empty for none
+        /// </summary>
         public IReadOnlyList<string> ConditionalDlc { get; init; } = Array.Empty<string>();
     }
 
@@ -39,7 +44,8 @@ namespace MemToM3TO
         /// <param name="altDlcs">Install options, empty for none</param>
         /// <param name="bannerImageName">File in the mod's M3Images folder shown above the description, null for none</param>
         /// <param name="author">Author of the original mod, null to name the converter</param>
-        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description, string author, string sourceUrl, string bannerImageName,
+        /// <param name="version">Mod version, see <see cref="ToModVersion"/>; 1.0 when it has no number</param>
+        public static string CreateDlcMod(string modFolder, MEGame game, string dlcSuffix, string modName, string description, string author, string version, string sourceUrl, string bannerImageName,
             int mountPriority, int tlkId, IReadOnlyList<AltDlcEntry> altDlcs, IReadOnlyList<string> requiredDlc)
         {
             string dlcFolderName = $"DLC_MOD_{dlcSuffix}";
@@ -128,11 +134,22 @@ namespace MemToM3TO
                 }
             }
 
-            WriteModDesc(modFolder, game, dlcFolderName, modName, description, author, sourceUrl, bannerImageName, altDlcs, requiredDlc);
+            WriteModDesc(modFolder, game, dlcFolderName, modName, description, author, version, sourceUrl, bannerImageName, altDlcs, requiredDlc);
             return cookedDir;
         }
 
-        private static void WriteModDesc(string modFolder, MEGame game, string dlcFolderName, string modName, string description, string author, string sourceUrl,
+        /// <summary>
+        /// Mod Manager reads modver as a dotted number (a lone integer gets ".0"). Returns the first such number of the text,
+        /// e.g. "v1.2b" gives "1.2" and "3" gives "3.0"; null if the text has none
+        /// </summary>
+        public static string ToModVersion(string text)
+        {
+            var match = Regex.Match(text ?? "", @"\d{1,9}(?:\.\d{1,9}){0,3}");
+            if (!match.Success) return null;
+            return match.Value.Contains('.') ? match.Value : match.Value + ".0";
+        }
+
+        private static void WriteModDesc(string modFolder, MEGame game, string dlcFolderName, string modName, string description, string author, string version, string sourceUrl,
             string bannerImageName, IReadOnlyList<AltDlcEntry> altDlcs, IReadOnlyList<string> requiredDlc)
         {
             var sb = new StringBuilder();
@@ -146,7 +163,7 @@ namespace MemToM3TO
                 ? "moddev = MEM to M3TO Converter"
                 : $"moddev = {author.Replace("\r", " ").Replace("\n", " ").Trim()}");
             sb.AppendLine($"moddesc = {description.Replace("\r", "").Replace("\n", "<br>")}");
-            sb.AppendLine("modver = 1.0");
+            sb.AppendLine($"modver = {ToModVersion(version) ?? "1.0"}");
             if (!string.IsNullOrWhiteSpace(sourceUrl))
                 sb.AppendLine($"modsite = {sourceUrl.Trim()}");
             if (bannerImageName != null)
@@ -163,21 +180,28 @@ namespace MemToM3TO
                 var cookedDirName = game.CookedDirName();
                 var entries = altDlcs.Select(a =>
                 {
-                    // An option tied to other mods is applied by Mod Manager when they are all installed, and greyed out otherwise
-                    bool automatic = a.ConditionalDlc.Count > 0;
+                    // An option tied to other mods is applied by Mod Manager when they are all installed, and greyed out otherwise.
+                    // In a group it stays a manual choice, only selectable when they are installed (DLCRequirements)
+                    bool automatic = a.ConditionalDlc.Count > 0 && a.Group == null;
                     var fields = new List<string>
                     {
                         automatic ? "Condition=COND_ALL_DLC_PRESENT" : "Condition=COND_MANUAL",
-                        "ModOperation=OP_ADD_FOLDERFILES_TO_CUSTOMDLC",
-                        $"ModAltDLC={a.Folder}",
-                        $"ModDestDLC={dlcFolderName}/{cookedDirName}",
                         $"FriendlyName=\"{StructText(a.FriendlyName)}\"",
                         $"Description=\"{StructText(a.Description)}\""
                     };
+                    if (a.Folder == null)
+                        fields.Insert(1, "ModOperation=OP_NOTHING");
+                    else
+                        fields.InsertRange(1, new[] { "ModOperation=OP_ADD_FOLDERFILES_TO_CUSTOMDLC", $"ModAltDLC={a.Folder}", $"ModDestDLC={dlcFolderName}/{cookedDirName}" });
                     if (automatic)
                         fields.Add($"ConditionalDLC=({string.Join(";", a.ConditionalDlc)})");
                     else if (a.Group != null)
+                    {
                         fields.Add($"OptionGroup=\"{StructText(a.Group)}\"");
+                        // No parentheses: Mod Manager splits this value on ';' itself
+                        if (a.ConditionalDlc.Count > 0)
+                            fields.Add($"DLCRequirements={string.Join(";", a.ConditionalDlc)}");
+                    }
                     if (a.CheckedByDefault && !automatic)
                         fields.Add("CheckedByDefault=true");
                     if (a.ImageAssetName != null)

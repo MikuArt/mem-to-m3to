@@ -17,7 +17,7 @@ namespace MemToM3TO
         public List<string> MemFiles = new();
         public string OutputFolder;
         public string ModName;
-        /// <summary>Also pack the finished mod folder into a .7z</summary>
+        /// <summary>Output only a .7z of the mod: the folder is built in a temporary folder, deleted once packed</summary>
         public bool CreateArchive = true;
         /// <summary>DLC mount priority, null for the automatic value</summary>
         public int? MountPriority;
@@ -25,6 +25,8 @@ namespace MemToM3TO
         public int? TlkId;
         /// <summary>Author of the original mod (moddesc.ini moddev), null to name the converter</summary>
         public string Author;
+        /// <summary>Version of the original mod (moddesc.ini modver), null or empty for 1.0</summary>
+        public string Version;
         /// <summary>DLC folder names of the mods that must be installed first (moddesc.ini requireddlc)</summary>
         public List<string> RequiredDlc = new();
         /// <summary>Readable names of the DLC folders named in <see cref="RequiredDlc"/> and the options, for the description; a missing one shows the folder</summary>
@@ -50,6 +52,8 @@ namespace MemToM3TO
         public List<string> MemFiles = new();
         /// <summary>.png or .jpg shown under the option in Mod Manager, null for none</summary>
         public string ImagePath;
+        /// <summary>Text shown under the option in Mod Manager, null for the list of converted files</summary>
+        public string Description;
         /// <summary>DLC folders that must all be installed; when set, Mod Manager applies the option by itself</summary>
         public List<string> RequiredDlc = new();
     }
@@ -61,6 +65,9 @@ namespace MemToM3TO
         public string ModFolder;
         public string ArchivePath;
     }
+
+    /// <summary>Where the textures of a .mem file are: in the base game, in installed DLC mods (by folder), or nowhere</summary>
+    public record FileTextureSources(int Vanilla, IReadOnlyDictionary<string, int> Mods, int NotFound);
 
     /// <summary>
     /// Converts MassEffectModder .mem texture mods into an ME3Tweaks Mod Manager texture override (M3TO) DLC mod
@@ -90,6 +97,87 @@ namespace MemToM3TO
             this.progress = progress;
         }
 
+        /// <summary>
+        /// Finds, for each .mem file, the installed DLC mods its textures come from, with the same lookup as the conversion:
+        /// the base game texture map first, then a scan of the installed mods. Nothing is written
+        /// </summary>
+        /// <param name="excludedDlcFolder">DLC folder to skip (the mod being made, if an earlier version is installed)</param>
+        public static Dictionary<string, FileTextureSources> DetectTextureSources(MEGame game, string legendaryEditionRoot, IReadOnlyList<string> memFiles,
+            string excludedDlcFolder, Action<LogLevel, string> log, Action<int, int> progress, CancellationToken ct)
+        {
+            int gameNumber = GameNumber(game);
+            var gameRoot = ResolveGameRoot(legendaryEditionRoot, game)
+                           ?? throw new DirectoryNotFoundException(L.T("err.gameFolder", gameNumber));
+            if (!OodleHelper.EnsureOodleDll(gameRoot, AppDataFolder()))
+                throw new Exception(L.T("err.oodle"));
+
+            log(LogLevel.Info, L.T("log.loadingMap", gameNumber));
+            var map = new TextureMap(gameNumber);
+            var crcsByFile = new Dictionary<string, HashSet<uint>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var memPath in memFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                var mem = new MemFile(memPath);
+                var memName = Path.GetFileName(memPath);
+                if (!mem.IsLegendaryEdition)
+                    throw new InvalidDataException(L.T("log.memOT", memName));
+                if (mem.GameId != gameNumber)
+                    throw new InvalidDataException(L.T("err.memWrongGame", memName, mem.GameId, gameNumber));
+                crcsByFile[memPath] = mem.Entries.Where(e => !e.IsMovie && e.Tag == MemEntry.FileTextureTag).Select(e => e.Crc).ToHashSet();
+            }
+
+            var unresolved = crcsByFile.Values.SelectMany(c => c).Where(crc => map.Find(crc) == null).ToHashSet();
+            var modsByCrc = new Dictionary<uint, HashSet<string>>();
+            if (unresolved.Count > 0)
+            {
+                log(LogLevel.Info, L.T("log.scanStart", unresolved.Count));
+                var dlcDir = Path.Combine(gameRoot, "BioGame", "DLC");
+                foreach (var (crc, locations) in ModTextureScanner.Scan(game, gameRoot, unresolved, excludedDlcFolder, log, progress, ct))
+                    modsByCrc[crc] = locations.Select(l => Path.GetRelativePath(dlcDir, l.packagePath).Split('\\', '/')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+
+            // A texture is often copied into several mods (frameworks, patches): one of them is enough. The more specific
+            // mod (fewer packages) is the likelier source
+            var packageCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int PackageCount(string folder)
+            {
+                if (!packageCounts.TryGetValue(folder, out var count))
+                    packageCounts[folder] = count = Directory.EnumerateFiles(Path.Combine(gameRoot, "BioGame", "DLC", folder), "*.pcc", SearchOption.AllDirectories).Count();
+                return count;
+            }
+
+            var result = new Dictionary<string, FileTextureSources>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (file, crcs) in crcsByFile)
+            {
+                int vanilla = crcs.Count(crc => !unresolved.Contains(crc));
+                var inMods = crcs.Where(modsByCrc.ContainsKey).ToList();
+                int notFound = crcs.Count - vanilla - inMods.Count;
+
+                // 1. Mods that alone have some of the textures; 2. the remaining textures, mod covering the most first
+                var chosen = inMods.Where(crc => modsByCrc[crc].Count == 1).Select(crc => modsByCrc[crc].First())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var left = inMods.Where(crc => !modsByCrc[crc].Overlaps(chosen)).ToList();
+                while (left.Count > 0)
+                {
+                    var best = left.SelectMany(crc => modsByCrc[crc]).GroupBy(f => f, StringComparer.OrdinalIgnoreCase)
+                        .OrderByDescending(g => g.Count()).ThenBy(g => PackageCount(g.Key)).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                        .First().Key;
+                    chosen.Add(best);
+                    left.RemoveAll(crc => modsByCrc[crc].Contains(best));
+                }
+
+                // Each texture counts for one chosen mod: its own if it is in a single one
+                var mods = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var crc in inMods)
+                {
+                    var folder = modsByCrc[crc].Where(chosen.Contains).OrderBy(PackageCount).First();
+                    mods[folder] = mods.GetValueOrDefault(folder) + 1;
+                }
+                result[file] = new FileTextureSources(vanilla, mods, notFound);
+            }
+            return result;
+        }
+
         public static int GameNumber(MEGame game) => game switch
         {
             MEGame.LE1 => 1,
@@ -117,6 +205,38 @@ namespace MemToM3TO
 
         public ConversionResult Run(CancellationToken ct)
         {
+            if (!options.CreateArchive)
+                return Build(Path.Combine(options.OutputFolder, options.ModName.Trim()), ct);
+
+            // Next to the output, so the files stay on the same drive; removed even if the conversion fails or is cancelled
+            var tempRoot = Path.Combine(options.OutputFolder, ".MemToM3TO-temp");
+            try
+            {
+                var result = Build(Path.Combine(tempRoot, options.ModName.Trim()), ct);
+                ct.ThrowIfCancellationRequested();
+                log(LogLevel.Info, L.T("log.zipping"));
+                result.ArchivePath = Archives.CreateSevenZip(result.ModFolder, Path.Combine(options.OutputFolder, options.ModName.Trim() + ".7z"));
+                result.ModFolder = null;
+                log(LogLevel.Highlight, L.T("log.zipCreated", result.ArchivePath));
+                return result;
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(tempRoot))
+                        Directory.Delete(tempRoot, true);
+                }
+                catch (Exception ex)
+                {
+                    log(LogLevel.Warning, L.T("log.tempNotDeleted", tempRoot, ex.Message));
+                }
+            }
+        }
+
+        /// <summary>Converts the textures into a mod folder at <paramref name="modFolder"/>, replacing any previous one</summary>
+        private ConversionResult Build(string modFolder, CancellationToken ct)
+        {
             var result = new ConversionResult();
             int gameNumber = GameNumber(options.Game);
             var gameRoot = ResolveGameRoot(options.LegendaryEditionRoot, options.Game)
@@ -137,25 +257,9 @@ namespace MemToM3TO
 
             // Each option goes in its own folder at the mod root; Mod Manager copies the chosen ones into the DLC at install time
             var optionFolders = options.InstallOptions.Select((o, i) => $"Options/{i + 1:D2}_{SanitizeName(o.Name)}").ToList();
-            var altDlcs = new List<AltDlcEntry>();
-            var defaultedGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < options.InstallOptions.Count; i++)
-            {
-                var option = options.InstallOptions[i];
-                bool automatic = option.RequiredDlc.Count > 0;
-                // An automatic option is never in a group: Mod Manager picks it from the installed mods, not from the user's choice
-                var group = automatic || string.IsNullOrWhiteSpace(option.Group) ? null : option.Group.Trim();
-                // Mod Manager needs exactly one option checked by default per group: the first one in the list
-                bool checkedByDefault = group == null || defaultedGroups.Add(group);
-                altDlcs.Add(new AltDlcEntry(optionFolders[i], option.Name.Trim(),
-                    L.T("moddesc.convertedFrom", string.Join(", ", option.MemFiles.Select(Path.GetFileName))), group, checkedByDefault)
-                {
-                    ConditionalDlc = option.RequiredDlc
-                });
-            }
+            var altDlcs = BuildAltDlcs(options.InstallOptions, optionFolders);
 
             // Prepare output mod
-            var modFolder = Path.Combine(options.OutputFolder, options.ModName.Trim());
             if (Directory.Exists(modFolder))
                 Directory.Delete(modFolder, true);
             for (int i = 0; i < options.InstallOptions.Count; i++)
@@ -178,7 +282,7 @@ namespace MemToM3TO
             log(LogLevel.Info, L.T("log.creatingMod", dlcFolderName));
             log(LogLevel.Detail, "  " + L.T("log.dlcIds", mountPriority, tlkId));
             var cookedDir = DlcGenerator.CreateDlcMod(modFolder, options.Game, dlcSuffix, options.ModName.Trim(),
-                ModDescription(), options.Author, options.SourceUrl, bannerName, mountPriority, tlkId, altDlcs, options.RequiredDlc);
+                ModDescription(), options.Author, options.Version, options.SourceUrl, bannerName, mountPriority, tlkId, WithNoneOptions(altDlcs), options.RequiredDlc);
             result.ModFolder = modFolder;
 
             // Units: the base into the DLC, then each option into its folder. Manifest names sort in this order, and
@@ -208,14 +312,52 @@ namespace MemToM3TO
             }
 
             log(LogLevel.Highlight, L.T("log.done", result.Converted, totalEntries, result.Skipped));
-            log(LogLevel.Highlight, L.T("log.modCreated", modFolder));
+            if (!options.CreateArchive)
+                log(LogLevel.Highlight, L.T("log.modCreated", modFolder));
+            return result;
+        }
 
-            if (options.CreateArchive)
+        /// <summary>The moddesc entries of the install options, in list order (see <see cref="WithNoneOptions"/> for the None choices)</summary>
+        internal static List<AltDlcEntry> BuildAltDlcs(IReadOnlyList<InstallOption> installOptions, IReadOnlyList<string> optionFolders)
+        {
+            var altDlcs = new List<AltDlcEntry>();
+            // Group name as first written: Mod Manager compares group names case-sensitively
+            var groupNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < installOptions.Count; i++)
             {
-                ct.ThrowIfCancellationRequested();
-                log(LogLevel.Info, L.T("log.zipping"));
-                result.ArchivePath = Archives.CreateSevenZip(modFolder);
-                log(LogLevel.Highlight, L.T("log.zipCreated", result.ArchivePath));
+                var option = installOptions[i];
+                var group = string.IsNullOrWhiteSpace(option.Group) ? null : option.Group.Trim();
+                if (group != null)
+                    group = groupNames.TryAdd(group, group) ? group : groupNames[group];
+                // Mod Manager needs exactly one option checked by default per group: the first one that needs no other mod
+                // (one that does may not be selectable); see WithNoneOptions when they all do
+                bool checkedByDefault = group == null
+                    || option.RequiredDlc.Count == 0 && !altDlcs.Any(a => a.Group == group && a.CheckedByDefault);
+                altDlcs.Add(new AltDlcEntry(optionFolders[i], option.Name.Trim(),
+                    option.Description ?? L.T("moddesc.convertedFrom", string.Join(", ", option.MemFiles.Select(Path.GetFileName))), group, checkedByDefault)
+                {
+                    ConditionalDlc = option.RequiredDlc
+                });
+            }
+            return altDlcs;
+        }
+
+        /// <summary>
+        /// Adds a "None" option after the last option of each group, so the user can skip a group at install time.
+        /// It is checked by default only when every option of the group needs other mods
+        /// </summary>
+        internal static List<AltDlcEntry> WithNoneOptions(IReadOnlyList<AltDlcEntry> altDlcs)
+        {
+            var result = new List<AltDlcEntry>();
+            for (int i = 0; i < altDlcs.Count; i++)
+            {
+                result.Add(altDlcs[i]);
+                var group = altDlcs[i].Group;
+                bool lastOfGroup = group != null && !altDlcs.Skip(i + 1).Any(a => a.Group == group);
+                // The default when every option of the group needs other mods
+                if (lastOfGroup)
+                    result.Add(new AltDlcEntry(null, L.T("moddesc.none"), L.T("moddesc.noneDescription"), group,
+                        !altDlcs.Any(a => a.Group == group && a.CheckedByDefault)));
             }
             return result;
         }

@@ -14,6 +14,7 @@ namespace MemToM3TO.Ui
 
         private readonly HudComboBox cboGroup = NewCombo();
         private readonly HudComboBox cboName = NewCombo();
+        private readonly HudTextBox descriptionInput = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
         private readonly IReadOnlyCollection<(string Group, string Name)> existing;
         private readonly PictureBox preview = new()
         {
@@ -27,9 +28,14 @@ namespace MemToM3TO.Ui
             TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 4, 0), Margin = new Padding(0, 0, 6, 0)
         };
         private CancellationTokenSource downloadCts;
+        private CancellationTokenSource detectCts;
+        private readonly Func<Action<int, int>, CancellationToken, Task<(List<string> Folders, Dictionary<string, string> Names)>> detect;
+        private HudButton btnDetect;
 
         public string Group => Clean(cboGroup.Text);
         public string OptionName => Clean(cboName.Text);
+        /// <summary>Text shown under the option in Mod Manager, null for the list of converted files</summary>
+        public string Description => string.IsNullOrWhiteSpace(descriptionInput.Box.Text) ? null : descriptionInput.Box.Text.Trim();
         /// <summary>.png or .jpg shown under the option in Mod Manager, null for none</summary>
         public string ImagePath { get; private set; }
         /// <summary>DLC folders of the required mods</summary>
@@ -41,11 +47,13 @@ namespace MemToM3TO.Ui
         /// <param name="nexusUrl">Source URL of the mod info card, used by "From Nexus"</param>
         /// <param name="dlcNames">Readable names of DLC folders already known, used for <paramref name="requiredDlc"/></param>
         public OptionDialog(IReadOnlyCollection<(string Group, string Name)> existing, (string Group, string Name)? current,
-            string currentImage, string nexusUrl, MEGame game, IReadOnlyList<string> requiredDlc, IReadOnlyDictionary<string, string> dlcNames)
+            string currentImage, string currentDescription, string nexusUrl, MEGame game, IReadOnlyList<string> requiredDlc, IReadOnlyDictionary<string, string> dlcNames,
+            Func<Action<int, int>, CancellationToken, Task<(List<string> Folders, Dictionary<string, string> Names)>> detect)
         {
             this.existing = existing;
             this.nexusUrl = nexusUrl;
             this.game = game;
+            this.detect = detect;
             RequiredDlc = requiredDlc.ToList();
             DlcNames = RequiredDlc.ToDictionary(f => f, f => dlcNames.GetValueOrDefault(f) ?? f, StringComparer.OrdinalIgnoreCase);
             Text = L.T("option.title");
@@ -55,25 +63,27 @@ namespace MemToM3TO.Ui
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(520, 470);
+            ClientSize = new Size(520, 528);
             Padding = new Padding(18, 14, 18, 14);
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 10, BackColor = Theme.Panel };
-            foreach (var height in new[] { 24, 34, 24, 34, 24, 34, 24, 100, 80, 40 })
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 12, BackColor = Theme.Panel };
+            foreach (var height in new[] { 24, 34, 24, 34, 24, 38, 24, 34, 24, 100, 80, 40 })
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.Controls.Add(new HudCaption(L.T("option.group")), 0, 0);
             layout.Controls.Add(cboGroup, 0, 1);
             layout.Controls.Add(new HudCaption(L.T("option.name")), 0, 2);
             layout.Controls.Add(cboName, 0, 3);
-            layout.Controls.Add(new HudCaption(L.T("option.required")), 0, 4);
-            layout.Controls.Add(BuildRequiredRow(), 0, 5);
-            layout.Controls.Add(new HudCaption(L.T("option.image")), 0, 6);
-            layout.Controls.Add(BuildImageRow(), 0, 7);
+            layout.Controls.Add(new HudCaption(L.T("option.description")), 0, 4);
+            layout.Controls.Add(descriptionInput, 0, 5);
+            layout.Controls.Add(new HudCaption(L.T("option.required")), 0, 6);
+            layout.Controls.Add(BuildRequiredRow(), 0, 7);
+            layout.Controls.Add(new HudCaption(L.T("option.image")), 0, 8);
+            layout.Controls.Add(BuildImageRow(), 0, 9);
             layout.Controls.Add(new Label
             {
                 Text = L.T("option.hint"), Dock = DockStyle.Fill, ForeColor = Theme.TextMuted, Font = Theme.BodySmall,
                 Padding = new Padding(0, 8, 0, 0)
-            }, 0, 8);
+            }, 0, 10);
 
             var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Theme.Panel, Margin = Padding.Empty };
             buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -85,7 +95,7 @@ namespace MemToM3TO.Ui
             cancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
             buttons.Controls.Add(ok, 1, 0);
             buttons.Controls.Add(cancel, 2, 0);
-            layout.Controls.Add(buttons, 0, 9);
+            layout.Controls.Add(buttons, 0, 11);
             Controls.Add(layout);
 
             cboGroup.SetItems(existing.Select(x => x.Group).Where(g => g != null).Distinct(StringComparer.OrdinalIgnoreCase));
@@ -94,8 +104,10 @@ namespace MemToM3TO.Ui
             FillNames();
             cboName.Text = current?.Name ?? "";
             SetImage(currentImage);
+            descriptionInput.Box.PlaceholderText = L.T("option.descriptionHint");
+            descriptionInput.Box.Text = currentDescription ?? "";
             UpdateRequired();
-            FormClosed += (_, _) => { downloadCts?.Cancel(); preview.Image?.Dispose(); };
+            FormClosed += (_, _) => { downloadCts?.Cancel(); detectCts?.Cancel(); preview.Image?.Dispose(); };
             KeyPreview = true;
             KeyDown += async (_, e) =>
             {
@@ -119,15 +131,60 @@ namespace MemToM3TO.Ui
 
         private Control BuildRequiredRow()
         {
-            var row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel, Margin = Padding.Empty };
+            var row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Theme.Panel, Margin = Padding.Empty };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
-            var edit = new HudButton { Text = L.T("deps.edit"), Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = Padding.Empty };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+            btnDetect = new HudButton { Text = L.T("btn.detect"), Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(0, 0, 4, 0) };
+            new ToolTip().SetToolTip(btnDetect, L.T("btn.detectTip"));
+            btnDetect.Click += async (_, _) => await DetectAsync();
+            var edit = new HudButton { Text = L.T("deps.edit"), Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(4, 0, 0, 0) };
             edit.Click += (_, _) => EditRequired();
             lblRequired.Click += (_, _) => EditRequired();
             row.Controls.Add(lblRequired, 0, 0);
-            row.Controls.Add(edit, 1, 0);
+            row.Controls.Add(btnDetect, 1, 0);
+            row.Controls.Add(edit, 2, 0);
             return row;
+        }
+
+        /// <summary>Adds the installed mods the textures of the selected files come from; kept only if the window is closed with OK</summary>
+        private async Task DetectAsync()
+        {
+            detectCts = new CancellationTokenSource();
+            btnDetect.Enabled = false;
+            lblRequired.ForeColor = Theme.TextMuted;
+            lblRequired.Text = L.T("status.detecting");
+            void Progress(int done, int total) => BeginInvoke(() =>
+            {
+                if (!IsDisposed && total > 0) lblRequired.Text = $"{L.T("status.detecting")} {done * 100 / total} %";
+            });
+            try
+            {
+                var (folders, names) = await detect(Progress, detectCts.Token);
+                if (IsDisposed) return;
+                foreach (var folder in folders.Where(f => !RequiredDlc.Contains(f, StringComparer.OrdinalIgnoreCase)))
+                {
+                    RequiredDlc.Add(folder);
+                    DlcNames[folder] = names.GetValueOrDefault(folder) ?? folder;
+                }
+                UpdateRequired();
+                if (folders.Count == 0)
+                {
+                    lblRequired.ForeColor = Theme.TextMuted;
+                    lblRequired.Text = L.T("option.detectNone");
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                UpdateRequired();
+                MessageBox.Show(this, ex.Message, L.T("msg.errorTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (!IsDisposed) btnDetect.Enabled = true;
+            }
         }
 
         /// <summary>Picks the required mods in the dependency window of the game</summary>
@@ -140,13 +197,10 @@ namespace MemToM3TO.Ui
             UpdateRequired();
         }
 
-        /// <summary>Shows the required mods; an automatic option cannot be in a group, so the group is cleared and locked</summary>
         private void UpdateRequired()
         {
             lblRequired.ForeColor = RequiredDlc.Count == 0 ? Theme.TextMuted : Theme.Text;
             lblRequired.Text = RequiredDlc.Count == 0 ? L.T("deps.none") : string.Join(", ", RequiredDlc.Select(f => DlcNames.GetValueOrDefault(f) ?? f));
-            if (RequiredDlc.Count > 0) cboGroup.Text = "";
-            cboGroup.Enabled = RequiredDlc.Count == 0;
         }
 
         private Control BuildImageRow()

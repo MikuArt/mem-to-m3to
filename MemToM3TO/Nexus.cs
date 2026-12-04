@@ -9,8 +9,9 @@ namespace MemToM3TO
     /// <summary>Public mod page data from the Nexus Mods v2 API (no API key needed)</summary>
     /// <param name="PictureUrl">Main image of the page, null if none</param>
     /// <param name="Author">Author shown on the page, else the uploader; null if none</param>
+    /// <param name="Version">Version shown on the page, free text (e.g. "v1.2b"); null if none</param>
     /// <param name="Requirements">Mods listed as requirements on the page (Nexus mods of any game of the same site)</param>
-    public record NexusModInfo(string Name, string Author, string Summary, string PictureUrl, IReadOnlyList<string> ImageUrls,
+    public record NexusModInfo(string Name, string Author, string Version, string Summary, string PictureUrl, IReadOnlyList<string> ImageUrls,
         IReadOnlyList<NexusRequirement> Requirements);
 
     public record NexusRequirement(int ModId, string Name);
@@ -36,7 +37,7 @@ namespace MemToM3TO
         {
             var query = new
             {
-                query = "query($ids: [CompositeDomainWithIdInput!]!) { legacyModsByDomain(ids: $ids) { nodes { name author uploader { name } summary description pictureUrl modRequirements { nexusRequirements { nodes { modId modName } } } } } }",
+                query = "query($ids: [CompositeDomainWithIdInput!]!) { legacyModsByDomain(ids: $ids) { nodes { name author version uploader { name } summary description pictureUrl modRequirements { nexusRequirements { nodes { modId modName } } } } } }",
                 variables = new { ids = new[] { new { gameDomain = domain, modId } } }
             };
             using var content = new StringContent(JsonConvert.SerializeObject(query), Encoding.UTF8, "application/json");
@@ -61,7 +62,7 @@ namespace MemToM3TO
                 .Select(r => int.TryParse((string)r["modId"], out var id) ? new NexusRequirement(id, ((string)r["modName"])?.Trim()) : null)
                 .Where(r => r != null)
                 .ToList();
-            return new NexusModInfo((string)node["name"], string.IsNullOrEmpty(author) ? null : author, ((string)node["summary"])?.Trim(), picture, images, requirements);
+            return new NexusModInfo((string)node["name"], string.IsNullOrEmpty(author) ? null : author, ((string)node["version"])?.Trim(), ((string)node["summary"])?.Trim(), picture, images, requirements);
         }
 
         private const long MaxImageBytes = 30 * 1024 * 1024;

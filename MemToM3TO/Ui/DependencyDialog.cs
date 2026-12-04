@@ -5,7 +5,7 @@ namespace MemToM3TO.Ui
 {
     /// <summary>
     /// Picks the DLC mods the converted mod requires. Mod Manager identifies them by DLC folder name:
-    /// they are searched by name in the ME3Tweaks database, taken from the Nexus page requirements, or typed by hand
+    /// they are searched by name in the ME3Tweaks database, taken from the Nexus page requirements, read from a mod on disk, or typed by hand
     /// </summary>
     public class DependencyDialog : Form
     {
@@ -19,6 +19,7 @@ namespace MemToM3TO.Ui
         private readonly ListBox lstChosen = NewList();
         private readonly Label lblStatus = new() { Dock = DockStyle.Fill, ForeColor = Theme.TextMuted, Font = Theme.BodySmall, TextAlign = ContentAlignment.MiddleLeft };
         private readonly HudButton btnNexus;
+        private readonly HudButton btnLocal;
         private IReadOnlyList<KnownDlcMod> known = Array.Empty<KnownDlcMod>();
 
         /// <summary>Chosen DLC folder names, in order</summary>
@@ -64,14 +65,16 @@ namespace MemToM3TO.Ui
             layout.Controls.Add(chosen, 2, 1);
             layout.SetRowSpan(chosen, 2);
 
-            var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Theme.Panel, Margin = Padding.Empty };
-            foreach (var height in new[] { 40, 40, 40, 0 })
+            var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = Theme.Panel, Margin = Padding.Empty };
+            foreach (var height in new[] { 40, 40, 40, 40, 0 })
                 middle.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
             middle.Controls.Add(Button(L.T("deps.add"), AddSelectedOrTyped), 0, 0);
             middle.Controls.Add(Button(L.T("btn.remove"), RemoveSelected, HudButtonStyle.Danger), 0, 1);
             btnNexus = Button(L.T("deps.fromNexus"), async () => await AddFromNexusAsync());
             btnNexus.Enabled = Nexus.ParseModUrl(nexusUrl) != null;
             middle.Controls.Add(btnNexus, 0, 2);
+            btnLocal = Button(L.T("deps.local"), ShowLocalMenu);
+            middle.Controls.Add(btnLocal, 0, 3);
             layout.Controls.Add(middle, 1, 1);
             layout.SetRowSpan(middle, 2);
 
@@ -84,7 +87,13 @@ namespace MemToM3TO.Ui
             buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
             var ok = new HudButton { Text = "OK", Style = HudButtonStyle.Primary, Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(4, 0, 4, 0) };
             var cancel = new HudButton { Text = L.T("btn.cancel"), Dock = DockStyle.Fill, BackColor = Theme.Panel, Margin = new Padding(4, 0, 0, 0) };
-            ok.Click += (_, _) => DialogResult = DialogResult.OK;
+            ok.Click += (_, _) =>
+            {
+                // A mod picked in the list or a folder typed but not yet added with "Add" is what the user meant to add
+                if (lstKnown.SelectedItem is Entry || FolderName.IsMatch(txtSearch.Text.Trim()))
+                    AddSelectedOrTyped();
+                DialogResult = DialogResult.OK;
+            };
             cancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
             buttons.Controls.Add(ok, 1, 0);
             buttons.Controls.Add(cancel, 2, 0);
@@ -210,6 +219,61 @@ namespace MemToM3TO.Ui
             finally
             {
                 if (!IsDisposed) btnNexus.Enabled = true;
+            }
+        }
+
+        private void ShowLocalMenu()
+        {
+            var menu = new ContextMenuStrip { Renderer = new HudMenuRenderer(), BackColor = Theme.Panel, ForeColor = Theme.Text, ShowImageMargin = false, Font = Theme.Body };
+            menu.Items.Add(L.T("deps.localFolder"), null, async (_, _) =>
+            {
+                using var fbd = new FolderBrowserDialog { Description = L.T("deps.localFolderHint"), UseDescriptionForTitle = true };
+                if (fbd.ShowDialog(this) == DialogResult.OK) await AddLocalAsync(fbd.SelectedPath);
+            });
+            menu.Items.Add(L.T("deps.localArchive"), null, async (_, _) =>
+            {
+                using var ofd = new OpenFileDialog { Filter = L.T("deps.localArchiveFilter") };
+                if (ofd.ShowDialog(this) == DialogResult.OK) await AddLocalAsync(ofd.FileName);
+            });
+            menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+            menu.Show(btnLocal, new Point(0, btnLocal.Height));
+        }
+
+        /// <summary>Adds the DLC folders of a mod on disk (folder or archive), named after the database or its moddesc.ini</summary>
+        private async Task AddLocalAsync(string path)
+        {
+            var label = Path.GetFileName(path.TrimEnd('\\', '/'));
+            btnLocal.Enabled = false;
+            lblStatus.Text = L.T("deps.localReading", label);
+            try
+            {
+                var mod = await Task.Run(() => LocalMods.Read(path, game));
+                if (IsDisposed) return;
+                if (mod.Game != null && !mod.Game.Equals(game.ToString(), StringComparison.OrdinalIgnoreCase))
+                {
+                    lblStatus.Text = L.T("deps.localOtherGame", mod.Name ?? label, mod.Game, game);
+                    return;
+                }
+                if (mod.Folders.Count == 0)
+                {
+                    lblStatus.Text = L.T("deps.localNone", label);
+                    return;
+                }
+                int added = 0;
+                foreach (var folder in mod.Folders)
+                {
+                    var name = known.FirstOrDefault(m => string.Equals(m.Folder, folder, StringComparison.OrdinalIgnoreCase))?.Name ?? mod.Name ?? folder;
+                    if (Add(new Entry(folder, name))) added++;
+                }
+                lblStatus.Text = L.T("deps.localResult", mod.Name ?? label, added, string.Join(", ", mod.Folders));
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) lblStatus.Text = L.T("deps.localError", label, ex.Message);
+            }
+            finally
+            {
+                if (!IsDisposed) btnLocal.Enabled = true;
             }
         }
 

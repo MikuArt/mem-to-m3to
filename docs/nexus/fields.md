@@ -7,7 +7,7 @@ Game: **Mass Effect Legendary Edition**
 | Field | Value |
 |---|---|
 | Mod name | MEM to M3TO Converter |
-| Version | 1.3.0 |
+| Version | 1.4.0 |
 | Category | Utilities |
 | Language | English |
 | Author | MikuArt |
@@ -15,7 +15,7 @@ Game: **Mass Effect Legendary Edition**
 ### Brief overview (summary, max 350 characters)
 
 ```
-Convert .mem texture mods (MassEffectModder) into M3TO texture override mods for ME3Tweaks Mod Manager. LE1, LE2 and LE3. Supports .zip and .7z archives, BC7 textures and dependent mods. Standalone tool with an interface in 7 languages.
+Convert .mem texture mods (MassEffectModder) into M3TO texture override mods for ME3Tweaks Mod Manager. LE1, LE2 and LE3. Supports .zip, .7z and .rar archives, BC7 textures and dependent mods. Standalone tool with an interface in 7 languages.
 ```
 
 ### Detailed description
@@ -30,9 +30,9 @@ Paste the content of `description.bbcode`.
 
 | Field | Value |
 |---|---|
-| File | `publish/MemToM3TO-v1.3.0-win-x64.zip` |
+| File | `publish/MemToM3TO-v1.4.0-win-x64.zip` |
 | File name | MEM to M3TO Converter |
-| Version | 1.3.0 |
+| Version | 1.4.0 |
 | Category | Main files |
 | Description | Standalone Windows x64 build. Extract and run MemToM3TO.exe. |
 
